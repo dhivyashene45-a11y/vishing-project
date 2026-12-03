@@ -1,5 +1,6 @@
 <?php
 // web-interface/config.php
+require_once __DIR__ . '/time.php';
 
 if (session_status() === PHP_SESSION_NONE) {
     session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax']);
@@ -86,11 +87,6 @@ function backendRequest(string $method, string $path, ?array $body = null): ?arr
     return $json;
 }
 
-function showTime(?string $iso): string {
-    $t = $iso ? strtotime($iso) : false;
-    return $t ? date('Y-m-d H:i:s', $t) : '—';
-}
-
 function showRisk($risk): string {
     return $risk === null ? '—' : $risk . '%';
 }
@@ -146,6 +142,7 @@ function getForensicCalls($userEmail = 'All users', $onlySpoofed = true): array 
         if ($onlySpoofed && !$c['is_spoofed']) continue;
         if ($userEmail && $userEmail !== 'All users' && strcasecmp($c['userEmail'], $userEmail) !== 0) continue;
         $c['phone_number'] = $c['phone'];
+        $c['timestamp_utc'] = $c['timestamp'];
         $c['timestamp'] = showTime($c['timestamp']);
         $calls[] = $c;
     }

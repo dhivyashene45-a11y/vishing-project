@@ -1,7 +1,7 @@
 """Investigator login for the web dashboard. Passwords are checked by Firebase Auth."""
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Literal, Optional
 
 import requests
@@ -10,6 +10,7 @@ from firebase_admin import auth
 from pydantic import BaseModel
 
 from ...core.firebase import current_investigator, get_db, investigator_uids
+from ...core.timeutil import utc_iso, utc_now
 from ...models.wav2vec2_model import BACKEND_DIR, get_shared_detector
 from ...services.call_logs import to_row, user_call_logs
 
@@ -73,7 +74,7 @@ def _cases(db, investigator: dict) -> list:
         status = (decision.to_dict() or {}).get("status", "pending") if decision.exists else "pending"
         when = grant.get("updatedAt")
         cases.append({"doc_id": uid, "userEmail": email, "verified": verified, "status": status,
-                      "requestedAt": when.isoformat() if hasattr(when, "isoformat") else None})
+                      "requestedAt": utc_iso(when) if isinstance(when, datetime) else None})
     return cases
 
 
@@ -99,7 +100,7 @@ def decide(uid: str, body: Decision, user: dict = Depends(current_investigator))
     if uid not in _granted(db, user):
         raise HTTPException(status_code=404, detail="This user is not sharing with you.")
     db.collection("investigator_decisions").document(uid).set({
-        "status": body.status, "decidedBy": user["uid"], "decidedAt": datetime.now(timezone.utc)})
+        "status": body.status, "decidedBy": user["uid"], "decidedAt": utc_now()})
     return {"status": body.status}
 
 

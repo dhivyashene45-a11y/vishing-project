@@ -1,12 +1,15 @@
 """Reading call_logs for one user, and turning a log into an honest dashboard row."""
+from datetime import datetime
+
+from ..core.timeutil import utc_iso
 
 
 def _plain(doc) -> dict:
     data = doc.to_dict() or {}
     data["doc_id"] = doc.id
     for key, value in data.items():
-        if hasattr(value, "isoformat"):
-            data[key] = value.isoformat()
+        if isinstance(value, datetime):
+            data[key] = utc_iso(value)
     return data
 
 

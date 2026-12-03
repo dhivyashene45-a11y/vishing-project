@@ -101,7 +101,7 @@ include 'templates/header.php';
                                             <?= htmlspecialchars($req['doc_id'] ?? $req['id'] ?? 'N/A') ?>
                                         </td>
                                         <td class="py-4 px-6 font-mono text-xs text-slate-400">
-                                            <?= htmlspecialchars($req['requestedAt'] ?? 'Just now') ?>
+                                            <?= htmlspecialchars($req['requestedAt'] ?? '—') ?>
                                         </td>
                                         <td class="py-4 px-6">
                                             <span class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono font-semibold rounded-md bg-amber-500/10 text-amber-400 border border-amber-500/30">

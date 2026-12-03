@@ -95,7 +95,7 @@ document.addEventListener("DOMContentLoaded", function () {
       toast.appendChild(el);
       return el;
     };
-    add('div', 'vishing-toast-header', 'Flagged call  ' + (alert.timestamp.split(' ')[1] || ''));
+    add('div', 'vishing-toast-header', 'Flagged call  ' + alert.timestamp.split(' ').slice(1).join(' '));
     add('div', 'vishing-toast-body', 'User: ' + alert.userEmail);
     add('div', 'vishing-toast-body', 'Caller: ' + alert.phoneNumber);
     add('button', 'vishing-toast-btn', 'Open call').addEventListener('click', function () {

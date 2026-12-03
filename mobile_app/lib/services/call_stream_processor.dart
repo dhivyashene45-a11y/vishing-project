@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:phone_state/phone_state.dart';
 import 'package:record/record.dart';
+import '../utils/myt_time.dart';
 import 'call_interceptor_service.dart';
 import 'vishing_task_handler.dart';
 
@@ -370,11 +371,7 @@ class CallStreamProcessor {
       if (!await dir.exists()) {
         await dir.create(recursive: true);
       }
-      final ts = DateTime.now()
-          .toIso8601String()
-          .replaceAll(':', '-')
-          .split('.')
-          .first;
+      final ts = utcFileStamp(DateTime.now());
       path = '${dir.path}/session_$ts.pcm';
       final IOSink out = File(path).openWrite();
       sink = out;
@@ -422,11 +419,7 @@ class CallStreamProcessor {
       if (!await dir.exists()) {
         await dir.create(recursive: true);
       }
-      final ts = DateTime.now()
-          .toIso8601String()
-          .replaceAll(':', '-')
-          .split('.')
-          .first;
+      final ts = utcFileStamp(DateTime.now());
       final name = 'call_${ts}_risk${(peakRisk * 100).round()}.wav';
       final bytes = _wavBytes(Uint8List.fromList(pcm), _sampleRate);
       await File('${dir.path}/$name').writeAsBytes(bytes, flush: true);

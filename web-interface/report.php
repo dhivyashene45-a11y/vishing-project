@@ -54,9 +54,13 @@ if ($spoofPct >= 25.0) {
 }
 
 // Fingerprint of the rows in this report, made now. It is not an evidence hash.
-$reportDigest = hash('sha256', json_encode($allUserCalls));
+// Uses the UTC time, so the same data always gives the same fingerprint.
+$reportDigest = hash('sha256', json_encode(array_map(function ($c) {
+    unset($c['timestamp']);
+    return $c;
+}, $allUserCalls)));
 $reportId     = 'RPT-' . strtoupper(substr(hash('sha256', $selectedEmail), 0, 8));
-$generatedAt  = date('Y-m-d H:i:s');
+$generatedAt  = showUnixTime(time());
 
 include 'templates/header.php';
 ?>

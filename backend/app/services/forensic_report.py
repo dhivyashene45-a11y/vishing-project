@@ -4,6 +4,7 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib import colors
 from reportlab.lib.units import inch
 import datetime
+from ..core.timeutil import show_myt, utc_now
 import io
 import matplotlib.pyplot as plt
 import librosa.display
@@ -33,7 +34,7 @@ class ForensicReportGenerator:
         info_style = self.styles['Normal']
         story.append(Paragraph(f"<b>Case Reference:</b> VISHING-{datetime.datetime.utcnow().strftime('%Y%m%d-%H%M%S')}", info_style))
         story.append(Paragraph(f"<b>Phone Number:</b> {phone_number}", info_style))
-        story.append(Paragraph(f"<b>Analysis Date:</b> {datetime.datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S UTC')}", info_style))
+        story.append(Paragraph(f"<b>Analysis Date:</b> {show_myt(utc_now())}", info_style))
         story.append(Paragraph(f"<b>Verdict:</b> {verdict}", info_style))
         story.append(Paragraph(f"<b>Confidence:</b> {confidence:.1%}", info_style))
         story.append(Spacer(1, 12))

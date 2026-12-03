@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import '../services/call_log_service.dart';
+import '../utils/myt_time.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:open_file/open_file.dart';
 import 'package:pdf/pdf.dart';
@@ -394,12 +395,10 @@ class ForensicReportScreen extends StatelessWidget {
                   : 0.90;
               final confidence = (rawScore * 100).toStringAsFixed(1);
 
-              String formattedTimestamp = 'Recent';
+              String formattedTimestamp = 'Time not recorded';
               if (data['timestamp'] != null && data['timestamp'] is Timestamp) {
-                DateTime dt = (data['timestamp'] as Timestamp).toDate();
                 formattedTimestamp =
-                    "${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')} "
-                    "${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}";
+                    formatMyt((data['timestamp'] as Timestamp).toDate());
               }
 
               final displayTitle = contactName != 'Unknown Caller'

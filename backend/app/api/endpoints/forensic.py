@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException, UploadFile, File
 import tempfile
 import os
 
+from app.core.timeutil import utc_iso
 from app.services.hash_service import HashVerificationService, ForensicRecord
 from app.database import SessionLocal
 
@@ -105,7 +106,7 @@ async def get_custody_chain(forensic_id: int):
     return [
         {
             'action': log.action,
-            'timestamp': log.timestamp.isoformat(),
+            'timestamp': utc_iso(log.timestamp),
             'user_id': log.user_id,
             'ip_address': log.ip_address,
             'notes': log.notes

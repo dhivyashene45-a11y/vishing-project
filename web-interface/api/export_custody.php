@@ -9,7 +9,8 @@ if (!$case) {
 header('Content-Type: application/json');
 header('Content-Disposition: attachment; filename="Custody_' . $case['case_id'] . '.json"');
 echo json_encode([
-    'exported_at' => gmdate('Y-m-d\TH:i:s\Z'),
+    'exported_at' => utcNow(),
+    'exported_at_shown' => showUnixTime(time()),
     'exported_by' => $_SESSION['investigator_email'],
     'case'        => $case,
     'custody'     => [],

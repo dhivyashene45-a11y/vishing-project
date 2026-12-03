@@ -10,7 +10,7 @@ $rows = '';
 foreach ([
     'User' => $c['userEmail'],
     'Caller' => $c['is_spoofed'] ? $c['phone'] : maskNumber($c['phone']),
-    'Time' => $c['timestamp'], 'Channel' => $c['channel'], 'Verdict' => $c['verdict'],
+    'Time' => $c['timestamp'], 'Stored time (UTC)' => $c['timestamp_utc'] ?? '—', 'Channel' => $c['channel'], 'Verdict' => $c['verdict'],
     'Peak AI-voice risk' => showRisk($c['risk']), 'Checks made' => $c['analyses'] ?? '—',
     'Model' => $c['model_version'] ?? '—', 'Calibration' => $c['calibration_profile'] ?? '—',
     'Reason' => $c['reason'] ?: '—', 'SHA-256' => showHash($c['audio_hash']),
@@ -21,7 +21,7 @@ foreach ([
 $html = '<html><head><meta charset="UTF-8"><style>body{font-family:"DejaVu Sans",Arial;font-size:12px}'
     . 'table{width:100%;border-collapse:collapse}th,td{border:1px solid #ccc;padding:8px;text-align:left;word-break:break-all}'
     . 'th{width:30%}</style></head><body><h1>Call report ' . htmlspecialchars($c['case_id']) . '</h1><p>Made '
-    . gmdate('Y-m-d H:i:s') . ' UTC by ' . htmlspecialchars($_SESSION['investigator_email']) . '</p><table>' . $rows
+    . showUnixTime(time()) . ' by ' . htmlspecialchars($_SESSION['investigator_email']) . '</p><table>' . $rows
     . '</table></body></html>';
 $name = 'Report_' . $c['case_id'];
 $autoload = __DIR__ . '/../vendor/autoload.php';

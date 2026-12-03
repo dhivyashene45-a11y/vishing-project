@@ -18,7 +18,7 @@ include 'templates/header.php';
                 <div class="bg-[#111625] rounded-xl border border-slate-800/80 p-5 text-sm">
                     <div class="flex justify-between gap-6 py-2 border-b border-slate-800/40"><span class="text-slate-400">Signed in as</span><span class="font-mono text-slate-200 break-all"><?= htmlspecialchars((string)($_SESSION['investigator_email'])) ?></span></div>
                     <div class="flex justify-between gap-6 py-2 border-b border-slate-800/40"><span class="text-slate-400">Backend</span><span class="font-mono text-slate-200 break-all"><?= htmlspecialchars((string)(BACKEND_API_URL)) ?></span></div>
-                    <div class="flex justify-between gap-6 py-2 border-b border-slate-800/40"><span class="text-slate-400">Session ends</span><span class="font-mono text-slate-200 break-all"><?= htmlspecialchars((string)(date('H:i:s', $_SESSION['investigator_token_expires']))) ?></span></div>
+                    <div class="flex justify-between gap-6 py-2 border-b border-slate-800/40"><span class="text-slate-400">Session ends</span><span class="font-mono text-slate-200 break-all"><?= htmlspecialchars((string)(showUnixTime($_SESSION['investigator_token_expires']))) ?></span></div>
                 </div>
             </div>
         </main>

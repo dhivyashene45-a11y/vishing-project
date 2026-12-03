@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:intl/intl.dart';
 import '../services/call_log_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/myt_time.dart';
 import 'forensic_report_screen.dart';
 
 class CallHistoryScreen extends StatefulWidget {
@@ -109,11 +109,11 @@ class _CallHistoryScreenState extends State<CallHistoryScreen> {
                             : 'Saved Contact');
                     final bool isNormal = status == 'Normal';
 
-                    String formattedTime = 'Recent';
+                    String formattedTime = 'Time not recorded';
                     if (data['timestamp'] != null &&
                         data['timestamp'] is Timestamp) {
                       DateTime dt = (data['timestamp'] as Timestamp).toDate();
-                      formattedTime = DateFormat('MMM d, h:mm a').format(dt);
+                      formattedTime = formatMyt(dt);
                     }
 
                     return Container(

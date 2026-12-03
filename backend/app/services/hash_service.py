@@ -1,5 +1,6 @@
 # backend/app/services/hash_service.py
 import hashlib
+from ..core.timeutil import utc_iso
 import datetime
 import os
 from sqlalchemy import Column, Integer, String, DateTime, Text, Float
@@ -140,13 +141,13 @@ class HashVerificationService:
             'audio_hash': record.audio_hash,
             'file_size': record.file_size,
             'file_format': record.file_format,
-            'created_at': record.created_at.isoformat(),
+            'created_at': utc_iso(record.created_at),
             'verdict': record.verdict,
             'confidence': record.confidence,
             'custody_chain': [
                 {
                     'action': log.action,
-                    'timestamp': log.timestamp.isoformat(),
+                    'timestamp': utc_iso(log.timestamp),
                     'user_id': log.user_id,
                     'ip_address': log.ip_address,
                     'user_agent': log.user_agent,
