@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_description">Allows Vishing Shield to analyse the caller\'s voice during a call to warn you about AI-generated (deepfake) voices. It does not read your screen or what you type.</string>
+</resources>

@@ -1,0 +1,25 @@
+{
+  "dataset": "data\\splits_v3\\test_device_only.csv",
+  "n": 33,
+  "n_bonafide": 14,
+  "n_spoof": 19,
+  "auc": 0.7349624060150376,
+  "eer": 0.3627819548872181,
+  "accuracy_at_calibrated_threshold": 0.6060606060606061,
+  "false_positive_rate_real_flagged": 0.9285714285714286,
+  "false_negative_rate_fake_missed": 0.0,
+  "precision_spoof": 0.59375,
+  "recall_spoof": 1.0,
+  "confusion_matrix[[tn,fp],[fn,tp]]": [
+    [
+      1,
+      13
+    ],
+    [
+      0,
+      19
+    ]
+  ],
+  "mean_speech_seconds": 5.423333333333333,
+  "share_insufficient_audio": 0.030303030303030304
+}

@@ -1,0 +1,17 @@
+fastapi==0.104.1
+uvicorn==0.24.0
+sqlalchemy==2.0.23
+passlib==1.7.4
+pyotp==2.9.0
+python-multipart==0.0.6
+torch==2.1.0
+torchaudio==2.1.0
+transformers==4.35.0
+datasets==2.14.6
+librosa==0.10.0
+soundfile==0.12.1
+onnxruntime==1.15.0
+optimum==1.14.0
+pydantic==2.5.0
+python-jose==3.3.0
+bcrypt==4.0.1

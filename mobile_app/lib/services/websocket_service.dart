@@ -1,0 +1,108 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+/// Real-time streaming to ws://<server>/ws/detect/<sessionId>?sample_rate=16000&dtype=int16
+/// Server messages (JSON): buffering | update | alert | summary | error
+class WebSocketService {
+  WebSocketChannel? _channel;
+  final String sessionId;
+  final int sampleRate;
+  final StreamController<Map<String, dynamic>> _messageController =
+      StreamController<Map<String, dynamic>>.broadcast();
+  Timer? _reconnectTimer;
+  int _reconnectAttempts = 0;
+  bool _isConnected = false;
+  bool _closedByUser = false;
+
+  WebSocketService(this.sessionId, {this.sampleRate = 16000});
+
+  Stream<Map<String, dynamic>> get messages => _messageController.stream;
+  bool get isConnected => _isConnected;
+
+  /// serverHost example: '10.247.130.216:8000'
+  void connect(String serverHost) {
+    _closedByUser = false;
+    try {
+      _channel = WebSocketChannel.connect(Uri.parse(
+          'ws://$serverHost/ws/detect/$sessionId?sample_rate=$sampleRate&dtype=int16'));
+      _isConnected = true;
+
+      _channel!.stream.listen(
+        (message) {
+          _reconnectAttempts = 0;
+          try {
+            final decoded = message is String ? jsonDecode(message) : message;
+            if (decoded is Map) {
+              _messageController.add(Map<String, dynamic>.from(decoded));
+            }
+          } catch (e) {
+            if (kDebugMode) {
+              debugPrint('Error parsing WebSocket message: $e');
+            }
+          }
+        },
+        onError: (error) {
+          if (kDebugMode) {
+            debugPrint('WebSocket error: $error');
+          }
+          _isConnected = false;
+          _attemptReconnect(serverHost);
+        },
+        onDone: () {
+          _isConnected = false;
+          if (!_closedByUser) {
+            _attemptReconnect(serverHost);
+          }
+        },
+      );
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('Failed to connect WebSocket: $e');
+      }
+      _isConnected = false;
+      _attemptReconnect(serverHost);
+    }
+  }
+
+  /// audioChunk = raw 16-bit little-endian mono PCM at [sampleRate]
+  void sendAudio(Uint8List audioChunk) {
+    if (_channel != null && _isConnected) {
+      _channel!.sink.add(audioChunk);
+    }
+  }
+
+  /// Ask the server for a call summary (risk timeline, peak risk) before closing.
+  void endCall() {
+    if (_channel != null && _isConnected) {
+      _channel!.sink.add('end');
+    }
+  }
+
+  void disconnect() {
+    _closedByUser = true;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _channel?.sink.close();
+    _channel = null;
+    _isConnected = false;
+  }
+
+  void _attemptReconnect(String serverHost) {
+    if (_closedByUser || _reconnectAttempts > 5) {
+      return;
+    }
+    _reconnectTimer?.cancel();
+    final delay = [1, 2, 4, 8, 16, 30][_reconnectAttempts.clamp(0, 5)];
+    _reconnectTimer = Timer(Duration(seconds: delay), () {
+      _reconnectAttempts++;
+      connect(serverHost);
+    });
+  }
+
+  void dispose() {
+    disconnect();
+    _messageController.close();
+  }
+}

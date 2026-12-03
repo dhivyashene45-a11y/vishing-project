@@ -1,0 +1,11 @@
+{
+  "python.analysis.extraPaths": [
+    "./backend",
+    "./backend/app/models"
+  ],
+  "python.autoComplete.extraPaths": [
+    "./backend"
+  ],
+  "python-envs.defaultEnvManager": "ms-python.python:system",
+  "dart.showTodos": false
+}

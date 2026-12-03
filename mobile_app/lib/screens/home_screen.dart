@@ -1,0 +1,266 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+import 'package:permission_handler/permission_handler.dart';
+import '../services/vishing_task_handler.dart';
+import '../theme/app_theme.dart';
+import 'forensic_report_screen.dart'; // Reports tab
+import 'settings_screen.dart'; // Settings tab
+import 'call_history.dart'; // Import your real live CallHistoryScreen
+
+class ContactSyncService {
+  static Future<void> syncContactsToNative() async {
+    // Native contact sync is handled by the platform layer when available.
+    // This prevents the app from crashing if the service isn't present yet.
+  }
+}
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  int _currentIndex = 0;
+
+  final List<Widget> _screens = [
+    const ShieldTabScreen(),
+    const CallHistoryScreen(), // Uses the real Firestore-backed history screen
+    const ForensicReportScreen(),
+    const SettingsScreen(),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _initializeProtectionAndSync();
+  }
+
+  Future<void> _initializeProtectionAndSync() async {
+    // Request required permissions explicitly
+    await [
+      Permission.phone,
+      Permission.notification,
+      Permission.contacts,
+    ].request();
+
+    // Sync contacts to native cache so that background call screening works seamlessly
+    await ContactSyncService.syncContactsToNative();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppTheme.background,
+      body: _screens[_currentIndex],
+      bottomNavigationBar: BottomNavigationBar(
+        currentIndex: _currentIndex,
+        backgroundColor: AppTheme.surface,
+        selectedItemColor: AppTheme.accent,
+        unselectedItemColor: Colors.grey,
+        type: BottomNavigationBarType.fixed,
+        onTap: (index) {
+          setState(() {
+            _currentIndex = index;
+          });
+        },
+        items: const [
+          BottomNavigationBarItem(
+            icon: Icon(Icons.shield_outlined),
+            label: 'Shield',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.history),
+            label: 'Logs',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.description_outlined),
+            label: 'Reports',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.settings_outlined),
+            label: 'Settings',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The main Shield tab containing your "Activate Real-Time Detection" button and status card
+class ShieldTabScreen extends StatefulWidget {
+  const ShieldTabScreen({super.key});
+
+  @override
+  State<ShieldTabScreen> createState() => _ShieldTabScreenState();
+}
+
+class _ShieldTabScreenState extends State<ShieldTabScreen> {
+  bool _isServiceRunning = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkServiceStatus();
+  }
+
+  Future<void> _checkServiceStatus() async {
+    bool running = await FlutterForegroundTask.isRunningService;
+    if (mounted) {
+      setState(() => _isServiceRunning = running);
+    }
+  }
+
+  Future<bool> _requestPermissions() async {
+    Map<Permission, PermissionStatus> statuses = await [
+      Permission.phone,
+      Permission.microphone,
+      Permission.contacts,
+      Permission.notification,
+    ].request();
+
+    return (statuses[Permission.phone]?.isGranted ?? false);
+  }
+
+  Future<void> _toggleBackgroundService() async {
+    if (_isServiceRunning) {
+      await FlutterForegroundTask.stopService();
+      if (mounted) {
+        setState(() => _isServiceRunning = false);
+      }
+    } else {
+      bool granted = await _requestPermissions();
+      if (!granted) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text("Permissions are required to run call protection."),
+            backgroundColor: AppTheme.danger,
+          ),
+        );
+        return;
+      }
+
+      FlutterForegroundTask.init(
+        androidNotificationOptions: AndroidNotificationOptions(
+          channelId: 'vishing_alerts',
+          channelName: 'Vishing Threat Alerts',
+          channelDescription: 'Real-time background call protection enabled.',
+          channelImportance: NotificationChannelImportance.HIGH,
+          priority: NotificationPriority.HIGH,
+        ),
+        iosNotificationOptions: const IOSNotificationOptions(
+          showNotification: true,
+          playSound: false,
+        ),
+        foregroundTaskOptions: ForegroundTaskOptions(
+          eventAction: ForegroundTaskEventAction.repeat(5000),
+          allowWakeLock: true,
+          allowWifiLock: false,
+        ),
+      );
+
+      await FlutterForegroundTask.startService(
+        serviceId: 256,
+        notificationTitle: 'Vishing Shield Active',
+        notificationText: 'Real-time background call protection enabled.',
+        callback: startCallback,
+      );
+
+      if (mounted) {
+        setState(() => _isServiceRunning = true);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppTheme.background,
+      appBar: AppBar(
+        title: const Text('Vishing Shield'),
+        backgroundColor: AppTheme.surface,
+        elevation: 0,
+      ),
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 90,
+                  height: 90,
+                  decoration: BoxDecoration(
+                    color: (_isServiceRunning ? AppTheme.accent : Colors.grey)
+                        .withValues(alpha: 0.15),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: (_isServiceRunning ? AppTheme.accent : Colors.grey)
+                          .withValues(alpha: 0.3),
+                      width: 2,
+                    ),
+                  ),
+                  child: Icon(
+                    _isServiceRunning ? Icons.shield : Icons.shield_outlined,
+                    size: 46,
+                    color:
+                        _isServiceRunning ? AppTheme.accentLight : Colors.grey,
+                  ),
+                ),
+                const SizedBox(height: 24),
+                Text(
+                  _isServiceRunning
+                      ? 'Real-time Detection Active'
+                      : 'Real-time Detection Disabled',
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                    color: AppTheme.textPrimary,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Activate real-time protection to start monitoring phone calls for AI voice cloning.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: AppTheme.textSecondary,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 48),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: _toggleBackgroundService,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor:
+                          _isServiceRunning ? AppTheme.danger : AppTheme.accent,
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: Text(
+                      _isServiceRunning
+                          ? 'Stop Real-Time Detection'
+                          : '▶ Activate Real-Time Detection',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

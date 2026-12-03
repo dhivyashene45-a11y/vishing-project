@@ -1,0 +1,25 @@
+{
+  "dataset": "data\\splits\\test.csv",
+  "n": 1082,
+  "n_bonafide": 475,
+  "n_spoof": 607,
+  "auc": 0.9486551634440302,
+  "eer": 0.12576086014046645,
+  "accuracy_at_calibrated_threshold": 0.8715341959334566,
+  "false_positive_rate_real_flagged": 0.14105263157894737,
+  "false_negative_rate_fake_missed": 0.1186161449752883,
+  "precision_spoof": 0.8887043189368771,
+  "recall_spoof": 0.8813838550247117,
+  "confusion_matrix[[tn,fp],[fn,tp]]": [
+    [
+      408,
+      67
+    ],
+    [
+      72,
+      535
+    ]
+  ],
+  "mean_speech_seconds": 2.012134935304991,
+  "share_insufficient_audio": 0.6072088724584104
+}

@@ -1,0 +1,121 @@
+<?php
+// templates/sidebar.php
+$current_page = basename($_SERVER['PHP_SELF']);
+
+// Check both $pending_notifications and $pendingRequests for compatibility
+if (isset($pending_notifications) && is_array($pending_notifications)) {
+    $pending_count = count($pending_notifications);
+} elseif (isset($pendingRequests) && is_array($pendingRequests)) {
+    $pending_count = count($pendingRequests);
+} else {
+    $pending_count = 0;
+}
+?>
+<aside class="w-64 bg-[#0d111c] h-screen border-r border-slate-800/80 flex flex-col fixed top-0 left-0 z-50">
+    <!-- Brand -->
+    <div class="p-6 border-b border-slate-800/60">
+        <div class="flex items-center gap-3">
+            <div class="h-10 w-10 rounded-xl bg-gradient-to-tr from-indigo-600 to-indigo-400 flex items-center justify-center shadow-[0_0_20px_rgba(99,102,241,0.3)]">
+                <i class="fa-solid fa-shield-halved text-white text-lg"></i>
+            </div>
+            <div>
+                <h1 class="font-bold text-base text-slate-100 font-sans">Vishing Shield</h1>
+                <p class="text-[10px] text-indigo-400 font-mono tracking-wider">SOC ENGINE v2.0</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Navigation -->
+    <nav class="flex-1 p-4 space-y-1 overflow-y-auto">
+
+        <!-- Dashboard -->
+        <a href="index.php"
+           class="flex items-center justify-between px-4 py-3 rounded-xl text-sm font-medium transition <?= $current_page == 'index.php' ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'; ?>">
+            <div class="flex items-center gap-3">
+                <i class="fa-solid fa-chart-pie w-5 text-center"></i>
+                <span>Dashboard</span>
+            </div>
+        </a>
+
+        <!-- Access Requests / Permissions (ADDED LINK HERE) -->
+        <a href="permissions.php"
+           class="flex items-center justify-between px-4 py-3 rounded-xl text-sm font-medium transition <?= ($current_page == 'permissions.php' || $current_page == 'access_requests.php') ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'; ?>">
+            <div class="flex items-center gap-3">
+                <i class="fa-solid fa-user-shield w-5 text-center"></i>
+                <span>Permissions</span>
+            </div>
+            <?php if ($pending_count > 0): ?>
+            <span class="px-2 py-0.5 text-[10px] font-mono font-semibold rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/30 animate-pulse"><?= $pending_count ?></span>
+            <?php endif; ?>
+        </a>
+
+        <!-- Call Logs -->
+        <a href="calls.php"
+           class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition <?= $current_page == 'calls.php' ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'; ?>">
+            <i class="fa-solid fa-phone-volume w-5 text-center"></i>
+            <span>Call Logs</span>
+        </a>
+
+        <!-- Spectral Diagnostics -->
+        <a href="forensics.php"
+           class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition <?= $current_page == 'forensics.php' ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'; ?>">
+            <i class="fa-solid fa-wave-square w-5 text-center"></i>
+            <span>Spectral Diagnostics</span>
+        </a>
+
+        <!-- Evidence Cards -->
+        <a href="evidence_cards.php"
+           class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition <?= $current_page == 'evidence_cards.php' ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'; ?>">
+            <i class="fa-solid fa-shield-halved w-5 text-center"></i>
+            <span>Evidence Cards</span>
+        </a>
+
+        <!-- Live Hash Verify -->
+        <a href="live_verify.php"
+           class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition <?= $current_page == 'live_verify.php' ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'; ?>">
+            <i class="fa-solid fa-microscope w-5 text-center"></i>
+            <span>Live Hash Verify</span>
+        </a>
+
+        <!-- Forensic Report -->
+        <a href="report.php"
+           class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition <?= $current_page == 'report.php' ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'; ?>">
+            <i class="fa-solid fa-file-lines w-5 text-center"></i>
+            <span>Forensic Report</span>
+        </a>
+
+        <!-- Model Status -->
+        <a href="model_status.php"
+           class="flex items-center justify-between px-4 py-3 rounded-xl text-sm font-medium transition <?= $current_page == 'model_status.php' ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'; ?>">
+            <div class="flex items-center gap-3">
+                <i class="fa-solid fa-microchip w-5 text-center"></i>
+                <span>Model Status</span>
+            </div>
+            <span class="px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">Active</span>
+        </a>
+
+        <!-- Settings -->
+        <a href="settings.php"
+           class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition <?= $current_page == 'settings.php' ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'; ?>">
+            <i class="fa-solid fa-sliders w-5 text-center"></i>
+            <span>Settings</span>
+        </a>
+
+    </nav>
+
+    <!-- Profile -->
+    <div class="p-4 border-t border-slate-800/60 bg-[#090c14]">
+        <div class="flex items-center gap-3 p-2 rounded-xl bg-slate-900/80 border border-slate-800">
+            <div class="h-8 w-8 rounded-full bg-indigo-950/80 flex items-center justify-center">
+                <i class="fa-solid fa-user-shield text-indigo-400 text-sm"></i>
+            </div>
+            <div class="truncate flex-1 min-w-0">
+                <p class="text-xs font-semibold text-slate-200 truncate font-sans">Investigator</p>
+                <p class="text-[10px] text-slate-500 font-mono truncate">investigator@vishingforensics.org</p>
+            </div>
+            <a href="logout.php" class="text-slate-500 hover:text-red-400 transition" title="Logout">
+                <i class="fa-solid fa-right-from-bracket text-xs"></i>
+            </a>
+        </div>
+    </div>
+</aside>

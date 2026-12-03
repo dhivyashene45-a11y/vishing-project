@@ -1,0 +1,25 @@
+{
+  "dataset": "data\\raw\\for_dataset\\testing",
+  "n": 600,
+  "n_bonafide": 300,
+  "n_spoof": 300,
+  "auc": 0.98785,
+  "eer": 0.04333333333333339,
+  "accuracy_at_calibrated_threshold": 0.9016666666666666,
+  "false_positive_rate_real_flagged": 0.0033333333333333335,
+  "false_negative_rate_fake_missed": 0.19333333333333333,
+  "precision_spoof": 0.9958847736625515,
+  "recall_spoof": 0.8066666666666666,
+  "confusion_matrix[[tn,fp],[fn,tp]]": [
+    [
+      299,
+      1
+    ],
+    [
+      58,
+      242
+    ]
+  ],
+  "mean_speech_seconds": 1.9976999999999998,
+  "share_insufficient_audio": 1.0
+}

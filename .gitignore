@@ -1,0 +1,57 @@
+# --- Secrets (never commit) ---
+.env
+.env.*
+!.env.example
+*firebase-adminsdk*.json
+google-services.json
+GoogleService-Info.plist
+*.pem
+*.key
+*.jks
+*.keystore
+key.properties
+
+# --- Python ---
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# --- ML weights and datasets. Anchored to a folder on purpose:
+#     a bare models/ or data/ would also hide source code
+#     (backend/app/models/, mobile_app/lib/models/). ---
+/backend/models/
+/backend/data/
+/backend/app/models/models/
+/backend/wav2vec2-finetuned/
+/backend/evidence_audio/
+/backend/*_predictions.csv
+*.onnx
+*.onnx.data
+*.pt
+*.safetensors
+*.npy
+
+# --- Audio / recordings ---
+*.wav
+*.pcm
+*.flac
+*.mp3
+*.m4a
+
+# --- Dependencies and builds ---
+node_modules/
+/flutter/
+vendor/
+.dart_tool/
+build/
+.gradle/
+.kotlin/
+.idea/
+.flutter-plugins
+.flutter-plugins-dependencies
+local.properties
+*.apk
+*.aab
+*.log

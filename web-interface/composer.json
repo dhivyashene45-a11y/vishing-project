@@ -1,0 +1,7 @@
+{
+     "name": "vishing/web-interface",
+    "description": "Vishing Shield Web Interface",
+    "require": {
+        "dompdf/dompdf": "^3.1"
+    }
+}
