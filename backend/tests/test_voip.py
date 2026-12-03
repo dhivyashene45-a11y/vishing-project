@@ -100,6 +100,7 @@ def test_summary_names_the_profile():
 def test_rest_channel():
     r = client.post("/api/v1/calls/analyze", files=_wav())
     assert r.status_code == 200 and r.json()["calibration_profile"] == "speaker"
+    assert r.json()["label"] == "UNCERTAIN" and r.json()["is_vishing"] is False
     assert client.post("/api/v1/calls/analyze", files=_wav(), data={"channel": "voip"}).status_code == 401
     r = client.post("/api/v1/calls/analyze", files=_wav(), data={"channel": "voip"}, headers=AUTH)
     assert r.status_code == 200 and r.json()["calibration_profile"] == "voip"

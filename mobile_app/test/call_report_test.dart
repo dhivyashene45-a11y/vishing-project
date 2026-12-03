@@ -50,6 +50,17 @@ void main() {
     });
   });
 
+  test('only High says that an AI voice was detected', () {
+    for (final status in ['No speech', 'Uncertain', 'Not analysed', 'Normal']) {
+      final r = CallReport.fromLog(
+          {'status': status, 'confidenceScore': 0.999, 'analysesCount': 3});
+      expect(r.label, isNot(contains('detected')));
+    }
+    expect(CallReport.fromLog({'status': 'High'}).label, 'AI voice detected');
+    expect(CallReport.fromLog({'status': 'No speech'}).label,
+        'No speech - not analysed');
+  });
+
   test('the app ending a call is shown only when saved', () {
     expect(CallReport.fromLog({'autoDropped': true}).action,
         'Call ended by the app');

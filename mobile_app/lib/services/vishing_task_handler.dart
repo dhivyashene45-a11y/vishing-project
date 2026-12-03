@@ -32,29 +32,25 @@ class VishingTaskHandler extends TaskHandler {
     await plugin.initialize(initializationSettings);
   }
 
-  static Future<void> showSpamWarningNotification(
-      String phoneNumber, double riskScore) async {
+  static Future<void> showVoiceNotification(String title, String text,
+      {bool warning = false}) async {
     final FlutterLocalNotificationsPlugin plugin =
         FlutterLocalNotificationsPlugin();
     await _initializeNotifications(plugin);
-
-    const AndroidNotificationDetails androidDetails =
-        AndroidNotificationDetails(
-      'spam_calls_channel',
-      'Suspicious Call Alerts',
-      channelDescription: 'Warnings for detected vishing or spam calls',
-      importance: Importance.max,
-      priority: Priority.high,
-      color: Color(0xFFEF4444),
-      fullScreenIntent: true,
-    );
-
     await plugin.show(
-      999,
-      '🚨 SUSPECTED SPAM / VISHING CALL',
-      'Caller ($phoneNumber) flagged with ${(riskScore * 100).toStringAsFixed(1)}% risk. Tap to view report.',
-      const NotificationDetails(android: androidDetails),
-      payload: '/forensic_report',
+      998, // not 999: that is the pre-call alert
+      title,
+      text,
+      NotificationDetails(
+        android: AndroidNotificationDetails(
+          warning ? 'spam_calls_channel' : 'voice_check_channel',
+          warning ? 'Suspicious Call Alerts' : 'Voice check information',
+          importance: warning ? Importance.max : Importance.defaultImportance,
+          priority: warning ? Priority.high : Priority.defaultPriority,
+          color: warning ? const Color(0xFFEF4444) : const Color(0xFF94A3B8),
+          styleInformation: BigTextStyleInformation(text),
+        ),
+      ),
     );
   }
 

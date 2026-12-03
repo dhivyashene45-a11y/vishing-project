@@ -39,6 +39,10 @@ def to_row(log: dict) -> dict:
         verdict, score = "BLOCKED", None            # blocked by number; the voice was not analysed
     elif log.get("status") == "No speech":
         verdict, score = "NO SPEECH", None
+    elif log.get("status") == "Not analysed":
+        verdict, score = "NOT ANALYSED", None
+    elif log.get("status") == "Uncertain":
+        verdict, score = "UNCERTAIN", None
     elif log.get("isSpoofed") is True or log.get("status") == "High":
         verdict = "SPOOF"
     elif not log.get("analysesCount"):
@@ -62,6 +66,7 @@ def to_row(log: dict) -> dict:
         "model_version": log.get("modelVersion"),
         "calibration_profile": log.get("calibrationProfile"),
         "channel": log.get("channel") or "cellular",
+        "analysed_party": log.get("analysedParty"),
         "simulated": bool(log.get("simulated", False)),
         "alert_seconds": log.get("alertTimeSeconds"),
     }

@@ -145,6 +145,9 @@ def run():
         "alice", "alice@x.org", contact_name="X", contact_type="Unknown", confidenceScore=0.2,
         terminationReason="r", analysesCount=3, micSilentWindows=0, audioSource="voiceRecognition",
         micMaxRms=0.1, micMeanRms=0.1, recordingFile="", autoDropped=False, modelVersion="v3")), True)
+    check("create uncertain SIM log", A, write(A, "call_logs/c9", log("alice", "alice@x.org", status="Uncertain", direction="incoming")), True)
+    check("create not-analysed SIM log", A, write(A, "call_logs/c10", log("alice", "alice@x.org", status="Not analysed", direction="outgoing")), True)
+    check("create log with unknown status", A, write(A, "call_logs/c11", log("alice", "alice@x.org", status="Safe")), False)
     check("create log in alice's name", B, write(B, "call_logs/c3", log("alice", "alice@x.org")), False)
     check("create log: own UID, alice's email", B, write(B, "call_logs/c4", log("bob", "alice@x.org")), False)
     check("create log when signed out", N, write(N, "call_logs/c5", log("alice", "alice@x.org")), False)

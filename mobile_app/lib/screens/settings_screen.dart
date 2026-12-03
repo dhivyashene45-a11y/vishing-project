@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import '../services/grant_service.dart';
+import '../services/call_stream_processor.dart';
 import '../services/voip/voip_settings.dart';
 import '../theme/app_theme.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -44,6 +46,11 @@ class SettingsScreen extends StatelessWidget {
           _buildSection(
             title: 'In-app calls',
             children: const [_VoiceCheckSwitch()],
+          ),
+          const SizedBox(height: 16),
+          _buildSection(
+            title: 'SIM calls',
+            children: const [_OutgoingSwitch()],
           ),
           const SizedBox(height: 16),
           _buildSection(
@@ -244,6 +251,44 @@ class _VoiceCheckSwitchState extends State<_VoiceCheckSwitch> {
       value: _on,
       onChanged: (v) async {
         await VoipSettings.setDetectionEnabled(v);
+        if (mounted) setState(() => _on = v);
+      },
+    );
+  }
+}
+
+class _OutgoingSwitch extends StatefulWidget {
+  const _OutgoingSwitch();
+
+  @override
+  State<_OutgoingSwitch> createState() => _OutgoingSwitchState();
+}
+
+class _OutgoingSwitchState extends State<_OutgoingSwitch> {
+  bool _on = false;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((p) {
+      if (mounted) {
+        setState(
+            () => _on = p.getBool(CallStreamProcessor.outgoingKey) ?? false);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile(
+      title: const Text('Also analyse outgoing calls',
+          style: TextStyle(color: AppTheme.textPrimary)),
+      subtitle: const Text('Off: only incoming SIM calls are analysed',
+          style: AppTheme.bodySmall),
+      value: _on,
+      onChanged: (v) async {
+        final p = await SharedPreferences.getInstance();
+        await p.setBool(CallStreamProcessor.outgoingKey, v);
         if (mounted) setState(() => _on = v);
       },
     );

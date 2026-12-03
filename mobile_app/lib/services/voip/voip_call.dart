@@ -56,9 +56,11 @@ class VoipCall extends ChangeNotifier {
 
   // ------------------------------------------------------------- start
   static Future<VoipCall> start(String calleeUid, String calleeEmail,
-      {String? sampleName}) async {
+      {String? sampleName,
+      Future<void> Function(String callId)? beforeRinging}) async {
     final user = FirebaseAuth.instance.currentUser!;
     final doc = _calls.doc();
+    await beforeRinging?.call(doc.id); // saves the evaluation label first
     await doc.set({
       'callerUid': user.uid,
       'callerEmail': user.email,

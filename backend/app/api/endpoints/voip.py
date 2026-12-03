@@ -1,5 +1,6 @@
 """VoIP: find a user, get a call token, save the result of a call."""
 import os
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from firebase_admin import auth, firestore
@@ -8,6 +9,7 @@ from pydantic import BaseModel, Field
 from ...core.firebase import current_user, get_db
 from ...core.timeutil import to_utc, utc_now
 from ...models.wav2vec2_model import MODEL_VERSION, session_store
+from ...services import voip_eval
 from ...services.agora_token import build_voice_token
 
 router = APIRouter()
@@ -97,6 +99,7 @@ def finish_call(call_id: str, user: dict = Depends(current_user)):
     if old.exists:
         return {"logId": ref.id, "status": old.to_dict()["status"]}
 
+    session = session_store.sessions.get(f"{uid}:{call_id}")
     result = session_store.close(f"{uid}:{call_id}") or {}
     updates = result.get("updates", 0)
     alerted = result.get("ever_alerted", False)
@@ -109,6 +112,7 @@ def finish_call(call_id: str, user: dict = Depends(current_user)):
         "channel": "voip",
         "callId": call_id,
         "peerUid": peer,
+        "analysedParty": peer,
         "phone_number": account_email(peer),
         "contact_name": "",
         "contact_type": "In-app call",
@@ -127,4 +131,39 @@ def finish_call(call_id: str, user: dict = Depends(current_user)):
                               "No AI voice alert." if updates else "No voice was analysed."),
         "timestamp": firestore.SERVER_TIMESTAMP,
     })
+    voip_eval.save_result(call_id, call, uid, session, result, status)
     return {"logId": ref.id, "status": status}
+
+
+# ------------------------------------------------------------------ labelled evaluation calls
+class EvalLabel(BaseModel):
+    callId: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
+    label: Literal["real", "ai"]
+    sourceId: str = Field(pattern=r"^[A-Za-z0-9 _.-]{1,40}$")     # person ID, or AI tool name
+    fileName: str = Field(default="", max_length=120)
+    group: Literal["dev", "test"]
+    consent: bool
+
+
+def eval_caller(user: dict = Depends(current_user)) -> dict:
+    if user["uid"] not in voip_eval.allowed_callers():
+        raise HTTPException(status_code=403, detail="This account is not in EVAL_CALLER_UIDS (backend/.env).")
+    return user
+
+
+@router.post("/voip/eval/label")
+def eval_label(req: EvalLabel, user: dict = Depends(eval_caller)):
+    if not req.consent:
+        raise HTTPException(status_code=400, detail="The speaker must agree to the recording.")
+    if (req.label == "ai") != bool(req.fileName):
+        raise HTTPException(status_code=400, detail="AI calls need a file. Real calls must not have one.")
+    problem = voip_eval.save_label(req.callId, user["uid"], {
+        "label": req.label, "source_id": req.sourceId, "file_name": req.fileName, "group": req.group})
+    if problem:
+        raise HTTPException(status_code=409, detail=problem)
+    return {"success": True}
+
+
+@router.get("/voip/eval/progress")
+def eval_progress(user: dict = Depends(eval_caller)):
+    return voip_eval.progress()

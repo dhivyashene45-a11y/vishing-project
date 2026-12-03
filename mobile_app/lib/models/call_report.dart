@@ -54,6 +54,12 @@ class CallReport {
     } else if (log['status'] == 'No speech') {
       verdict = 'NO SPEECH';
       scored = false;
+    } else if (log['status'] == 'Not analysed') {
+      verdict = 'NOT ANALYSED';
+      scored = false;
+    } else if (log['status'] == 'Uncertain') {
+      verdict = 'UNCERTAIN';
+      scored = false;
     } else if (log['isSpoofed'] == true || log['status'] == 'High') {
       verdict = 'SPOOF';
     } else if (analyses is! num || analyses == 0) {
@@ -91,6 +97,17 @@ class CallReport {
           : text(log['audio_hash'] ?? log['sha256_hash']),
     );
   }
+
+  /// Short text for lists. Only SPOOF may say that an AI voice was detected.
+  String get label => switch (verdict) {
+        'SPOOF' => 'AI voice detected',
+        'AUTHENTIC' => 'No AI voice alert',
+        'NO SPEECH' => 'No speech - not analysed',
+        'UNCERTAIN' => 'Uncertain - verify the caller',
+        'BLOCKED' => 'Blocked by number',
+        'SIMULATED' => 'Old test record',
+        _ => 'Not analysed',
+      };
 
   String get riskText =>
       risk == null ? notRecorded : '${risk!.toStringAsFixed(1)}%';

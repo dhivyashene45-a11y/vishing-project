@@ -75,9 +75,9 @@ class VishingCallScreeningService : CallScreeningService() {
             logCallToFirestoreDirect(
                 phoneNumber = rawIncomingNumber,
                 contactName = resolvedContactName ?: "Unknown Caller",
-                status = "Normal",
+                status = "Not analysed",
                 confidence = 0.0,
-                reason = "Outgoing call (not an incoming spoof evaluation)"
+                reason = "Outgoing call: not analysed."
             )
             responseBuilder.setDisallowCall(false)
             respondToCall(callDetails, responseBuilder.build())

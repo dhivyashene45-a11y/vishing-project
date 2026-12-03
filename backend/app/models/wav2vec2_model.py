@@ -48,6 +48,9 @@ MODEL_VERSION = "wav2vec2-base-asv-ft-v3"
 DEFAULT_CHANNEL = "speaker"
 PROFILE_FILES = {"voip": BACKEND_DIR / "calibration" / "calibration_voip.json"}
 CHANNELS = (DEFAULT_CHANNEL, *PROFILE_FILES)
+# Speakerphone audio cannot be judged reliably yet (no good tuning data), so it never
+# gives an AI verdict or an alert. Scores are still calculated and saved.
+NO_VERDICT_CHANNELS = {"speaker"}
 
 
 def _sigmoid(x: float) -> float:
@@ -198,6 +201,9 @@ class StreamingSession:
                  channel: str = DEFAULT_CHANNEL):
         self.det = detector
         self.channel = channel
+        self.can_alert = channel not in NO_VERDICT_CHANNELS
+        self.audio: list | None = None          # set to [] to keep the call audio (evaluation calls)
+        self.audio_samples = 0
         # 0 = no volume check (the original speakerphone behaviour)
         self.min_rms = float(detector.profile(channel).get("min_rms", 0.0))
         self.alert_seconds: float | None = None
@@ -225,6 +231,9 @@ class StreamingSession:
             if sample_rate != SR:
                 x = _resample(x, sample_rate)
             self.total_seconds += len(x) / SR
+            if self.audio is not None and self.audio_samples < 180 * SR:
+                self.audio.append(x)
+                self.audio_samples += len(x)
             self.buf = np.concatenate([self.buf, x])[-self.max_len:]
             if len(self.buf) < self.min_len:
                 return {"status": "BUFFERING", "buffered_seconds": round(len(self.buf) / SR, 2),
@@ -244,7 +253,7 @@ class StreamingSession:
             smoothed = _sigmoid(self.ema)
             flagged = smoothed >= 0.5 and res["sufficient_audio"]
             self.consecutive = self.consecutive + 1 if flagged else 0
-            new_alert = self.consecutive == self.alert_consecutive
+            new_alert = self.can_alert and self.consecutive == self.alert_consecutive
             if new_alert and not self.alerted:
                 self.alert_seconds = round(self.total_seconds, 2)
                 self.alert_wall_seconds = round(time.time() - self.started, 2)
@@ -256,7 +265,7 @@ class StreamingSession:
             res.update({
                 "status": "SCORED",
                 "smoothed_risk_score": round(smoothed, 4),
-                "is_vishing": bool(self.consecutive >= self.alert_consecutive),
+                "is_vishing": bool(self.can_alert and self.consecutive >= self.alert_consecutive),
                 "alert": bool(new_alert),
                 "ever_alerted": bool(self.alerted),
                 "consecutive_flagged": self.consecutive,

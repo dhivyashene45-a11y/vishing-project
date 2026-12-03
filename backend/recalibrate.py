@@ -39,7 +39,7 @@ def main():
         lo.append(mean_lo)
     y, lo = np.array(y), np.array(lo)
 
-    t_lo = eer_midpoint_threshold(y, lo)                 # threshold on log-odds scale
+    t_lo = eer_midpoint_threshold(y, lo, is_probability=False)                 # threshold on log-odds scale
     new_thr = 1.0 / (1.0 + math.exp(-t_lo))
     pred = (lo >= t_lo).astype(int)
     fpr = float(((pred == 1) & (y == 0)).sum() / max(1, (y == 0).sum()))

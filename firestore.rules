@@ -29,13 +29,13 @@ service cloud.firestore {
         && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.userEmail == request.auth.token.email
         && request.resource.data.timestamp == request.time
-        && request.resource.data.status in ['High', 'Normal', 'No speech']
+        && request.resource.data.status in ['High', 'Normal', 'No speech', 'Uncertain', 'Not analysed']
         && request.resource.data.keys().hasOnly([
           'ownerUid', 'userEmail', 'phone_number', 'contact_name', 'status',
           'isSpoofed', 'contact_type', 'confidenceScore', 'terminationReason',
           'analysesCount', 'micSilentWindows', 'callerIdFlags', 'audioSource',
           'micMaxRms', 'micMeanRms', 'recordingFile', 'autoDropped',
-          'modelVersion', 'timestamp']);
+          'modelVersion', 'timestamp', 'direction']);
 
       allow update, delete: if false;
     }

@@ -156,7 +156,7 @@ class SpoofDataset(Dataset):
 
 
 # --------------------------------------------------------------------------- metrics
-def eer_midpoint_threshold(y, s):
+def eer_midpoint_threshold(y, s, is_probability=True):
     """Threshold where FPR ~= FNR, placed BETWEEN neighbouring scores (not on one sample),
     and centred within the optimal range so it is not fragile when classes separate cleanly."""
     u = np.unique(s)
@@ -166,7 +166,9 @@ def eer_midpoint_threshold(y, s):
     fnr = np.searchsorted(ss_, cand, side="left") / len(ss_)      # spoof < t
     d = np.abs(fpr - fnr)
     best = np.where(d <= d.min() + 1e-12)[0]
-    return float(np.clip(cand[best[len(best) // 2]], 0.0, 1.0))
+    t = float(cand[best[len(best) // 2]])
+    # Only probabilities are limited to 0..1. Log-odds can be any number.
+    return min(max(t, 0.0), 1.0) if is_probability else t
 
 
 def compute_metrics(y, s, threshold=None):

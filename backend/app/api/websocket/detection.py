@@ -21,6 +21,7 @@ import numpy as np
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from ...core.firebase import get_db, verify_bearer
+from ...services.voip_eval import wants_audio
 from ...models.wav2vec2_model import CHANNELS, DEFAULT_CHANNEL, get_shared_detector, session_store
 
 router = APIRouter()
@@ -68,6 +69,9 @@ async def ws_detect(websocket: WebSocket, session_id: str, sample_rate: int = 16
         await websocket.close()
         return
     session = session_store.get(key, channel)
+    if channel == "voip" and await asyncio.to_thread(wants_audio, session_id, user["uid"]):
+        if session.audio is None:
+            session.audio = []
     logger.info("[VS] detect start session=%s profile=%s", session_id, channel)
     finished = False
 
@@ -99,7 +103,7 @@ async def ws_detect(websocket: WebSocket, session_id: str, sample_rate: int = 16
             payload = {
                 "type": "update",
                 "probability": result["smoothed_risk_score"],    # legacy key, now calibrated
-                "verdict": "SPOOF" if result["is_vishing"] else "BONAFIDE",
+                "verdict": "UNCERTAIN" if not session.can_alert else "SPOOF" if result["is_vishing"] else "BONAFIDE",
                 "risk_score": result["risk_score"],
                 "smoothed_risk_score": result["smoothed_risk_score"],
                 "confidence": result["confidence_level"],

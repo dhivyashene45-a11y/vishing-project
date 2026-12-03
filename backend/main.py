@@ -26,7 +26,7 @@ load_dotenv(BASE_DIR / ".env")
 # Import through the package path only, so every module shares ONE loaded model.
 from app.core.firebase import current_user, get_db, verify_bearer  # noqa: E402
 from app.services.call_logs import user_call_logs  # noqa: E402
-from app.models.wav2vec2_model import CHANNELS, VoiceSpoofDetector, get_shared_detector  # noqa: E402
+from app.models.wav2vec2_model import CHANNELS, NO_VERDICT_CHANNELS, VoiceSpoofDetector, get_shared_detector  # noqa: E402
 
 cred_path = BASE_DIR / "vishing-project-fyp-firebase-adminsdk-fbsvc-a6016a9d49.json"
 if cred_path.exists():
@@ -201,25 +201,28 @@ async def analyze_call(
         caller_risk, caller_flags = evaluate_caller_id_risk(phone_number, caller_verification_status)
         voice_risk = float(voice["risk_score"])
         overall = round(VOICE_WEIGHT * voice_risk + CALLER_WEIGHT * caller_risk, 4)
-        is_vishing = bool(voice["is_spoof"])
+        uncertain = channel in NO_VERDICT_CHANNELS
+        is_vishing = bool(voice["is_spoof"]) and not uncertain
 
         warnings = []
         if not voice["sufficient_audio"]:
             warnings.append(f"Less than {spoof_detector.core.min_speech_seconds:.0f} s of speech detected "
                             f"({voice['speech_seconds_analyzed']:.2f} s after removing silence); "
                             "the result is less reliable. Analyse a longer recording if possible.")
+        if uncertain:
+            warnings.append("Speakerphone mode cannot reliably judge this voice; verify the caller.")
         if caller_flags and not is_vishing:
-            warnings.append("Voice sounds human, but caller ID shows risk signals: " + ", ".join(caller_flags))
+            warnings.append("Caller ID shows risk signals: " + ", ".join(caller_flags))
 
         return AnalysisResponse(
             phone_number=phone_number if phone_number else "Unknown",
             risk_score=overall,
             is_vishing=is_vishing,
-            label="SYNTHETIC_VOICE_DETECTED" if is_vishing else "LEGITIMATE_VOICE",
+            label="UNCERTAIN" if uncertain else "SYNTHETIC_VOICE_DETECTED" if is_vishing else "LEGITIMATE_VOICE",
             status="SUCCESS",
             voice_risk_score=voice_risk,
             voice_confidence=voice["confidence_level"],
-            voice_verdict=voice["verdict"],
+            voice_verdict="UNCERTAIN" if uncertain else voice["verdict"],
             raw_spoof_probability=float(voice["raw_spoof_probability"]),
             caller_id_risk=caller_risk,
             caller_id_flags=caller_flags,

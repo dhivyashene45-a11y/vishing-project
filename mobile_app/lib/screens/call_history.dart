@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../models/call_report.dart';
 import '../services/call_log_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/myt_time.dart';
@@ -15,7 +16,7 @@ class CallHistoryScreen extends StatefulWidget {
 class _CallHistoryScreenState extends State<CallHistoryScreen> {
   final _logs = CallLogService.ownLogs();
   String _filter = 'All';
-  final List<String> _filters = ['All', 'High', 'Normal'];
+  final List<String> _filters = ['All', 'High', 'Normal', 'Uncertain', 'No speech'];
 
   @override
   Widget build(BuildContext context) {
@@ -107,7 +108,14 @@ class _CallHistoryScreenState extends State<CallHistoryScreen> {
                         (contactName == 'Unknown Caller'
                             ? 'Unknown'
                             : 'Saved Contact');
-                    final bool isNormal = status == 'Normal';
+                    final report = CallReport.fromLog(data);
+                    final bool isHigh = report.verdict == 'SPOOF' ||
+                        report.verdict == 'BLOCKED';
+                    final Color color = isHigh
+                        ? AppTheme.danger
+                        : report.verdict == 'AUTHENTIC'
+                            ? Colors.green
+                            : Colors.grey;
 
                     String formattedTime = 'Time not recorded';
                     if (data['timestamp'] != null &&
@@ -141,25 +149,20 @@ class _CallHistoryScreenState extends State<CallHistoryScreen> {
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(16),
                               border: Border.all(
-                                color: isNormal
-                                    ? Colors.green.withValues(alpha: 0.3)
-                                    : AppTheme.danger.withValues(alpha: 0.3),
+                                color: color.withValues(alpha: 0.3),
                               ),
                             ),
                             child: Row(
                               children: [
                                 CircleAvatar(
-                                  backgroundColor: (isNormal
-                                          ? Colors.green
-                                          : AppTheme.danger)
-                                      .withValues(alpha: 0.15),
+                                  backgroundColor: color.withValues(alpha: 0.15),
                                   child: Icon(
-                                    isNormal
-                                        ? Icons.check_circle_outline
-                                        : Icons.warning_amber_rounded,
-                                    color: isNormal
-                                        ? Colors.green
-                                        : AppTheme.danger,
+                                    isHigh
+                                        ? Icons.warning_amber_rounded
+                                        : report.verdict == 'AUTHENTIC'
+                                            ? Icons.check_circle_outline
+                                            : Icons.help_outline,
+                                    color: color,
                                   ),
                                 ),
                                 const SizedBox(width: 12),
@@ -169,7 +172,10 @@ class _CallHistoryScreenState extends State<CallHistoryScreen> {
                                         CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        isNormal ? contactName : number,
+                                        contactName.isEmpty ||
+                                                contactName == 'Unknown Caller'
+                                            ? number
+                                            : contactName,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
@@ -179,13 +185,9 @@ class _CallHistoryScreenState extends State<CallHistoryScreen> {
                                       ),
                                       const SizedBox(height: 4),
                                       Text(
-                                        isNormal
-                                            ? "$number • $contactType"
-                                            : "High Risk / AI Vishing Detected",
+                                        "${report.label} • $contactType",
                                         style: TextStyle(
-                                          color: isNormal
-                                              ? AppTheme.textLight
-                                              : AppTheme.danger,
+                                          color: color,
                                           fontSize: 12,
                                         ),
                                       ),
@@ -204,18 +206,13 @@ class _CallHistoryScreenState extends State<CallHistoryScreen> {
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 8, vertical: 4),
                                   decoration: BoxDecoration(
-                                    color: (isNormal
-                                            ? Colors.green
-                                            : AppTheme.danger)
-                                        .withValues(alpha: 0.15),
+                                    color: color.withValues(alpha: 0.15),
                                     borderRadius: BorderRadius.circular(8),
                                   ),
                                   child: Text(
                                     status,
                                     style: TextStyle(
-                                      color: isNormal
-                                          ? Colors.green
-                                          : AppTheme.danger,
+                                      color: color,
                                       fontSize: 11,
                                       fontWeight: FontWeight.bold,
                                     ),

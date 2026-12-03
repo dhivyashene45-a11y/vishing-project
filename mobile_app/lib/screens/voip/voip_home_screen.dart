@@ -5,6 +5,7 @@ import '../../services/voip/voip_api.dart';
 import '../../services/voip/voip_call.dart';
 import '../../services/voip/voip_samples.dart';
 import '../../theme/app_theme.dart';
+import 'eval_screen.dart';
 import 'in_call_screen.dart';
 import 'voip_consent.dart';
 
@@ -113,6 +114,13 @@ class _VoipHomeScreenState extends State<VoipHomeScreen> {
           ),
         if (kDebugMode) ...[
           const Divider(),
+          ListTile(
+            leading: const Icon(Icons.checklist, color: Colors.white54),
+            title: const Text('Recording checklist',
+                style: TextStyle(color: Colors.white)),
+            onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const EvalScreen())),
+          ),
           SwitchListTile(
             title: const Text('Simulated AI caller',
                 style: TextStyle(color: Colors.white)),

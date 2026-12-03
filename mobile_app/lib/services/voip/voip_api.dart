@@ -33,6 +33,21 @@ class VoipApi {
     return data;
   }
 
+  static Future<void> evalLabel(Map<String, dynamic> label) =>
+      _post('eval/label', label);
+
+  static Future<Map<String, dynamic>> evalProgress() async {
+    final response = await http.get(
+      Uri.parse('${AppConfig.backendBaseUrl}/api/v1/voip/eval/progress'),
+      headers: {'Authorization': 'Bearer ${await idToken()}'},
+    ).timeout(const Duration(seconds: 15));
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    if (response.statusCode != 200) {
+      throw Exception(data['detail'] ?? 'Server error');
+    }
+    return data;
+  }
+
   static Future<Map<String, dynamic>> lookup(String email) =>
       _post('lookup', {'email': email});
 

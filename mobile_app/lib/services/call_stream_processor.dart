@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:phone_state/phone_state.dart';
 import 'package:record/record.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/myt_time.dart';
 import 'call_interceptor_service.dart';
 import 'vishing_task_handler.dart';
@@ -41,7 +42,7 @@ class CallStreamProcessor {
   static const int _maxAnalyses =
       60; // ~2 min of call audio, then stop to save battery/privacy
   static const double _silentRms =
-      0.003; // below this the mic is almost certainly muted
+      0.008; // quieter windows are not analysed
 
   /// Microphone source used during calls. Try in this order if audio is silent:
   /// voiceCommunication -> voiceRecognition -> unprocessed -> mic.
@@ -61,10 +62,24 @@ class CallStreamProcessor {
   static const String _recordingDir =
       '/storage/emulated/0/Android/data/com.example.vishing_shield/files/vs_recordings';
 
+  /// Speakerphone audio cannot be judged reliably yet, so there is no AI verdict
+  /// and no AI alert. Turn on only after tuning with new speaker recordings.
+  static const bool speakerVerdictEnabled = false;
+  static const String uncertainText =
+      'Uncertain - speakerphone mode cannot reliably judge this voice; '
+      'verify the caller';
+
+  /// Settings switch "Also analyse outgoing calls". Off by default.
+  static const String outgoingKey = 'analyse_outgoing_sim_calls';
+  static bool _sawIncomingRing = false;
+
   static void initializeListener() {
     _phoneStateSubscription?.cancel();
     _phoneStateSubscription =
         PhoneState.stream.listen((PhoneState state) async {
+      if (state.status == PhoneStateStatus.CALL_INCOMING) {
+        _sawIncomingRing = true;
+      }
       if (state.status == PhoneStateStatus.CALL_STARTED) {
         if (_isCallActive) {
           return;
@@ -86,16 +101,32 @@ class CallStreamProcessor {
           await _collectSession();
           return;
         }
+        final bool incoming = _sawIncomingRing;
         final metadata = await _resolveCallerMetadata(state);
+        if (!incoming) {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.reload(); // the switch is changed in another engine
+          if (prefs.getBool(outgoingKey) != true) {
+            debugPrint('[VS] outgoing call: not analysed');
+            // The screening service has already logged it, if it saw the call.
+            if (metadata['direction'] != 'OUTGOING') {
+              await _logNotAnalysed(metadata['phoneNumber'] as String,
+                  metadata['contactName'] as String);
+            }
+            return;
+          }
+        }
         await _startLiveMicrophoneAnalysis(
           metadata['phoneNumber'] as String,
           metadata['contactName'] as String,
           isSavedContact: metadata['isSavedContact'] as bool,
           verificationStatus: metadata['verificationStatus'] as int,
+          direction: incoming ? 'incoming' : 'outgoing',
         );
       } else if (state.status == PhoneStateStatus.CALL_ENDED ||
           state.status == PhoneStateStatus.NOTHING) {
         _isCallActive = false;
+        _sawIncomingRing = false;
         await _setSpeakerphone(false);
         await _stopAudioStream();
       }
@@ -111,6 +142,7 @@ class CallStreamProcessor {
     String contactName = 'Unknown Caller';
     bool isSavedContact = false;
     int verificationStatus = 0;
+    String direction = '';
 
     try {
       final Map<dynamic, dynamic>? meta =
@@ -156,6 +188,7 @@ class CallStreamProcessor {
             c != 'Unknown Caller') {
           contactName = c;
         }
+        direction = (data['direction'] ?? '').toString();
         if (data['is_saved_contact'] == true) {
           isSavedContact = true;
         }
@@ -180,6 +213,7 @@ class CallStreamProcessor {
       'contactName': contactName,
       'isSavedContact': isSavedContact,
       'verificationStatus': verificationStatus,
+      'direction': direction,
     };
   }
 
@@ -212,6 +246,7 @@ class CallStreamProcessor {
     String contactName, {
     bool isSavedContact = false,
     int verificationStatus = 0,
+    String direction = 'incoming',
   }) async {
     final tracker =
         CallRiskTracker(warnAfter: 3, dropAfter: autoDropEnabled ? 4 : 0);
@@ -225,7 +260,7 @@ class CallStreamProcessor {
     bool inFlight = false;
     bool finished = false;
     bool threatDetected = false;
-    String latestReason = 'Voice analysis normal.';
+    String latestReason = 'No voice was analysed.';
     List<String> callerFlags = [];
     final List<int> callAudio = [];
     String savedFile = '';
@@ -296,17 +331,29 @@ class CallStreamProcessor {
         );
         inFlight = false;
         analyses++;
-        latestReason = result['reason'] ?? latestReason;
+        if (speakerVerdictEnabled) {
+          latestReason = result['reason'] ?? latestReason;
+        } else {
+          latestReason = uncertainText;
+          if (analyses == 1) {
+            await VishingTaskHandler.showVoiceNotification(
+                'Voice check: uncertain', uncertainText);
+          }
+        }
         debugPrint('[VS] analysis #$analyses voiceRisk=${result['voiceRisk']} '
             'flagged=${result['isDeepfake']} sufficient=${result['sufficientAudio']}');
         callerFlags =
             List<String>.from(result['callerFlags'] ?? const <String>[]);
 
-        final action = tracker.update(result);
+        final action =
+            speakerVerdictEnabled ? tracker.update(result) : 'none';
         if (action == 'warn' || action == 'drop') {
           threatDetected = true;
-          await VishingTaskHandler.showSpamWarningNotification(
-              phoneNumber, tracker.peakVoiceRisk);
+          await VishingTaskHandler.showVoiceNotification(
+              'Possible AI voice',
+              'Possible AI voice - speakerphone mode, lower accuracy. '
+                  'Verify the caller another way.',
+              warning: true);
         }
         if (action == 'drop') {
           finished = true;
@@ -337,8 +384,14 @@ class CallStreamProcessor {
       await _logCallVerdict(
         phoneNumber: phoneNumber,
         contactName: contactName,
-        status:
-            threatDetected ? 'High' : (analyses == 0 ? 'No speech' : 'Normal'),
+        status: threatDetected
+            ? 'High'
+            : analyses == 0
+                ? 'No speech'
+                : speakerVerdictEnabled
+                    ? 'Normal'
+                    : 'Uncertain',
+        direction: direction,
         peakVoiceRisk: tracker.peakVoiceRisk,
         reason: latestReason,
         analyses: analyses,
@@ -475,10 +528,28 @@ class CallStreamProcessor {
     }
   }
 
+  static Future<void> _logNotAnalysed(String phoneNumber, String contactName) =>
+      _logCallVerdict(
+        phoneNumber: phoneNumber,
+        contactName: contactName,
+        status: 'Not analysed',
+        direction: 'outgoing',
+        peakVoiceRisk: 0,
+        reason: 'Outgoing call: not analysed.',
+        analyses: 0,
+        silentWindows: 0,
+        callerFlags: const [],
+        audioSourceName: '',
+        maxRms: 0,
+        meanRms: 0,
+        autoDropped: false,
+      );
+
   static Future<void> _logCallVerdict({
     required String phoneNumber,
     required String contactName,
     required String status,
+    required String direction,
     required double peakVoiceRisk,
     required String reason,
     required int analyses,
@@ -519,6 +590,7 @@ class CallStreamProcessor {
         'micMeanRms': meanRms,
         'recordingFile': recordingFile,
         'autoDropped': autoDropped,
+        'direction': direction,
         'modelVersion': 'wav2vec2-base-asv-ft-v3',
         'timestamp': FieldValue.serverTimestamp(),
       });
