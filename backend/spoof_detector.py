@@ -78,7 +78,9 @@ class SpoofDetector:
         log_odds = float(logits[self.spoof_index] - logits[1 - self.spoof_index])
         return p, log_odds
 
-    def analyze_array(self, wav, sr):
+    def analyze_array(self, wav, sr, threshold=None):
+        """threshold: raw P(spoof) boundary; None = the one in calibration.json."""
+        thr = self.threshold if threshold is None else float(threshold)
         wav = np.asarray(wav, dtype=np.float32)
         if wav.ndim > 1:
             wav = wav.mean(axis=1)
@@ -96,7 +98,7 @@ class SpoofDetector:
         scores = [p for p, _ in out]
         # Calibrated risk: log-odds shifted so the dev-calibrated threshold maps to 0.5.
         # Works on the log-odds scale, so a tiny threshold (e.g. 0.0118) still gives a readable 0-1 score.
-        thr_lo = math.log(self.threshold / (1 - self.threshold))
+        thr_lo = math.log(thr / (1 - thr))
         margins = [lo - thr_lo for _, lo in out]
         mean_margin = float(np.mean(margins))
         risk = 1.0 / (1.0 + math.exp(-mean_margin))
@@ -109,7 +111,7 @@ class SpoofDetector:
             "risk_score": round(risk, 4),                 # 0-1, 0.5 = decision boundary; show this to users
             "confidence": "high" if am >= 2.0 else "medium" if am >= 1.0 else "low",
             "spoof_probability": round(float(np.mean(scores)), 4),   # raw model output (overconfident)
-            "threshold": round(self.threshold, 4),
+            "threshold": round(thr, 4),
             "flagged_window_ratio": round(ratio, 3),
             "num_windows": len(scores),
             "speech_seconds_analyzed": round(duration, 2),

@@ -24,8 +24,13 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+from dotenv import load_dotenv  # noqa: E402
+
+load_dotenv(BASE_DIR / ".env")
+
 # Import through the package path only, so every module shares ONE loaded model.
-from app.models.wav2vec2_model import VoiceSpoofDetector, get_shared_detector  # noqa: E402
+from app.core.firebase import verify_bearer  # noqa: E402
+from app.models.wav2vec2_model import CHANNELS, VoiceSpoofDetector, get_shared_detector  # noqa: E402
 
 cred_path = BASE_DIR / "vishing-project-fyp-firebase-adminsdk-fbsvc-a6016a9d49.json"
 if cred_path.exists():
@@ -74,6 +79,13 @@ try:
     print("✅ Route enabled: /api/v1/predict")
 except Exception as exc:
     print(f"ℹ️ Predict router not loaded: {exc}")
+
+
+from app.api.endpoints.investigator import router as investigator_router  # noqa: E402
+from app.api.endpoints.voip import router as voip_router  # noqa: E402
+
+app.include_router(voip_router, prefix="/api/v1")
+app.include_router(investigator_router, prefix="/api/v1")
 
 
 @app.get("/api/v1/call-logs")
@@ -165,6 +177,7 @@ class AnalysisResponse(BaseModel):
     flagged_window_ratio: float = 0.0
     warnings: List[str] = []
     model_version: str = ""
+    calibration_profile: str = "speaker"
     window_scores: Optional[List[WindowScore]] = None
 
 
@@ -174,6 +187,8 @@ async def analyze_call(
     is_saved_contact: str = Form("false"),
     caller_verification_status: int = Form(0),
     include_windows: bool = Form(False),
+    channel: str = Form("speaker"),
+    authorization: Optional[str] = Header(None),
     audio_path: Optional[str] = Form(None),
     audio: Optional[UploadFile] = File(None),
     authenticated: bool = Depends(verify_token),
@@ -182,6 +197,12 @@ async def analyze_call(
     Analyse a call recording: the voice model decides synthetic vs human;
     caller-ID signals are reported separately and only add to the overall risk score.
     """
+    if channel not in CHANNELS:
+        raise HTTPException(status_code=400, detail=f"channel must be one of: {', '.join(CHANNELS)}")
+    if channel == "voip":
+        verify_bearer(authorization)
+        if audio is None:
+            raise HTTPException(status_code=400, detail="channel=voip needs an uploaded audio file.")
     if spoof_detector is None:
         raise HTTPException(status_code=503, detail="VoiceSpoofDetector is not loaded.")
 
@@ -200,7 +221,7 @@ async def analyze_call(
             raise HTTPException(status_code=400, detail="Valid audio file or audio_path is required.")
 
         try:
-            voice = spoof_detector.predict(file_to_process)
+            voice = spoof_detector.predict(file_to_process, channel)
         except (ValueError, RuntimeError) as exc:
             raise HTTPException(status_code=400, detail=f"Could not read audio: {exc}")
 
@@ -236,6 +257,7 @@ async def analyze_call(
             flagged_window_ratio=float(voice["flagged_window_ratio"]),
             warnings=warnings,
             model_version=voice["model_version"],
+            calibration_profile=voice["calibration_profile"],
             window_scores=[WindowScore(**w) for w in voice["window_scores"]] if include_windows else None,
         )
 

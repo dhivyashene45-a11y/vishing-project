@@ -1,7 +1,9 @@
 """
 Real-time (Module 2) WebSocket: stream live call audio, receive rolling risk updates.
 
-Connect:  ws://<host>/ws/detect/{session_id}?sample_rate=16000&dtype=float32
+Connect:  ws://<host>/ws/detect/{session_id}?sample_rate=16000&dtype=float32&channel=speaker
+          channel=voip uses the VoIP threshold and needs the header
+          'Authorization: Bearer <Firebase ID token>'. Send only NEW audio: the server keeps the last 6 s.
 Send:     binary audio chunks (float32 little-endian by default, or dtype=int16 for PCM16)
 Receive:  JSON messages
   {"type": "buffering", "buffered_seconds": 2.0, ...}           until 4 s of audio is buffered
@@ -13,13 +15,16 @@ Receive:  JSON messages
 """
 import asyncio
 import json
+import logging
 
 import numpy as np
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from ...models.wav2vec2_model import get_shared_detector, session_store
+from ...core.firebase import verify_bearer
+from ...models.wav2vec2_model import CHANNELS, DEFAULT_CHANNEL, get_shared_detector, session_store
 
 router = APIRouter()
+logger = logging.getLogger("vishing.ws")
 
 
 def _decode(chunk: bytes, dtype: str) -> np.ndarray:
@@ -31,7 +36,19 @@ def _decode(chunk: bytes, dtype: str) -> np.ndarray:
 
 
 @router.websocket("/ws/detect/{session_id}")
-async def ws_detect(websocket: WebSocket, session_id: str, sample_rate: int = 16000, dtype: str = "float32"):
+async def ws_detect(websocket: WebSocket, session_id: str, sample_rate: int = 16000, dtype: str = "float32",
+                    channel: str = DEFAULT_CHANNEL):
+    if channel not in CHANNELS:
+        await websocket.close(code=1008, reason="Unknown channel")
+        return
+    key = session_id
+    if channel == "voip":
+        try:
+            user = await asyncio.to_thread(verify_bearer, websocket.headers.get("authorization"))
+        except Exception:
+            await websocket.close(code=1008, reason="Sign-in required")
+            return
+        key = f"{user['uid']}:{session_id}"       # nobody else can join this session
     await websocket.accept()
     try:
         await asyncio.to_thread(get_shared_detector)     # load once, off the event loop
@@ -39,7 +56,9 @@ async def ws_detect(websocket: WebSocket, session_id: str, sample_rate: int = 16
         await websocket.send_text(json.dumps({"type": "error", "message": f"Model not available: {exc}"}))
         await websocket.close()
         return
-    session = session_store.get(session_id)
+    session = session_store.get(key, channel)
+    logger.info("[VS] detect start session=%s profile=%s", session_id, channel)
+    finished = False
 
     try:
         while True:
@@ -48,7 +67,8 @@ async def ws_detect(websocket: WebSocket, session_id: str, sample_rate: int = 16
                 break
             if msg.get("text") is not None:
                 if msg["text"].strip().lower() == "end":
-                    await websocket.send_text(json.dumps({"type": "summary", **session_store.close(session_id)}))
+                    await websocket.send_text(json.dumps({"type": "summary", **session.summary()}))
+                    finished = True
                     break
                 continue
             data = msg.get("bytes")
@@ -61,6 +81,9 @@ async def ws_detect(websocket: WebSocket, session_id: str, sample_rate: int = 16
             if result["status"] == "BUFFERING":
                 await websocket.send_text(json.dumps({"type": "buffering", **result}))
                 continue
+            if result["status"] == "SILENT":
+                await websocket.send_text(json.dumps({"type": "silence", **result}))
+                continue
 
             payload = {
                 "type": "update",
@@ -72,6 +95,10 @@ async def ws_detect(websocket: WebSocket, session_id: str, sample_rate: int = 16
                 "is_vishing": result["is_vishing"],
                 "call_seconds": result["call_seconds"],
                 "peak_risk_score": result["peak_risk_score"],
+                "calibration_profile": result["calibration_profile"],
+                "model_version": result["model_version"],
+                "rms": result["rms"],
+                "sufficient_audio": result["sufficient_audio"],
             }
             await websocket.send_text(json.dumps(payload))
             if result["alert"]:
@@ -84,4 +111,7 @@ async def ws_detect(websocket: WebSocket, session_id: str, sample_rate: int = 16
     except Exception as e:
         print(f"Error in WebSocket: {e}")
     finally:
-        session_store.close(session_id)
+        # A VoIP call that drops for a moment keeps its history and can reconnect
+        # (idle sessions expire after 10 minutes).
+        if finished or channel != "voip":
+            session_store.close(key)

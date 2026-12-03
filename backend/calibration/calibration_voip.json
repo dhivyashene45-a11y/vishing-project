@@ -1,0 +1,20 @@
+{
+  "spoof_index": 1,
+  "id2label": {
+    "0": "bonafide",
+    "1": "spoof"
+  },
+  "threshold": 0.009727723430842161,
+  "dev_eer": 0.0766607199076503,
+  "dev_auc": 0.9611960633996844,
+  "dev_loss": 0.41776538560033155,
+  "step": 750,
+  "sample_rate": 16000,
+  "window_seconds": 4.0,
+  "trim_db": 35.0,
+  "normalize": "zero_mean_unit_var",
+  "calibrated_on": "D:\\BACHELOR\\vishing-project\\backend\\data\\splits_v3\\dev.csv",
+  "profile": "voip",
+  "source": "models/spoof_w2v2_v3/onnx/calibration.backup.json (dataset-calibrated; not yet tested on VoIP audio)",
+  "min_rms": 0.003
+}

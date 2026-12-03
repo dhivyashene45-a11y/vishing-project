@@ -19,6 +19,7 @@ Key semantics (v2):
 """
 from __future__ import annotations
 
+import json
 import logging
 import math
 import sys
@@ -41,6 +42,12 @@ MODEL_DIR = BACKEND_DIR / "models" / "spoof_w2v2" / "onnx"
 DEFAULT_ONNX = MODEL_DIR / "model_fp32.onnx"
 DEFAULT_CALIBRATION = MODEL_DIR / "calibration.json"
 MODEL_VERSION = "wav2vec2-base-asv-ft-v3"
+
+# Decision thresholds per audio channel. The model weights are the same for all of them.
+# "speaker" is calibration.json itself, so recalibrate.py keeps working as before.
+DEFAULT_CHANNEL = "speaker"
+PROFILE_FILES = {"voip": BACKEND_DIR / "calibration" / "calibration_voip.json"}
+CHANNELS = (DEFAULT_CHANNEL, *PROFILE_FILES)
 
 
 def _sigmoid(x: float) -> float:
@@ -106,6 +113,14 @@ class VoiceSpoofDetector:
         self.raw_threshold = self.core.threshold
         self.spoof_index = self.core.spoof_index
         self.sample_rate = SR
+        self.profiles = {DEFAULT_CHANNEL: self.core.cal}
+        for name, path in PROFILE_FILES.items():
+            self.profiles[name] = json.loads(path.read_text(encoding="utf-8"))
+
+    def profile(self, channel: str) -> dict:
+        if channel not in self.profiles:
+            raise ValueError(f"Unknown channel '{channel}'. Use one of: {', '.join(self.profiles)}")
+        return self.profiles[channel]
 
     # ------------------------------------------------------------------ info
     def info(self) -> dict:
@@ -118,6 +133,7 @@ class VoiceSpoofDetector:
             "dev_auc": c.get("dev_auc"),
             "window_seconds": c.get("window_seconds"),
             "labels": c.get("id2label"),
+            "calibration_profiles": {n: float(p["threshold"]) for n, p in self.profiles.items()},
         }
 
     # ------------------------------------------------------------------ core
@@ -135,15 +151,18 @@ class VoiceSpoofDetector:
         out["model_version"] = MODEL_VERSION
         return out
 
-    def analyze(self, waveform: np.ndarray, sample_rate: int) -> dict:
-        return self._compat(self.core.analyze_array(waveform, sample_rate))
+    def analyze(self, waveform: np.ndarray, sample_rate: int, channel: str = DEFAULT_CHANNEL) -> dict:
+        threshold = float(self.profile(channel)["threshold"])
+        out = self._compat(self.core.analyze_array(waveform, sample_rate, threshold))
+        out["calibration_profile"] = channel
+        return out
 
     def predict_from_array(self, waveform: np.ndarray, sample_rate: int | None = None) -> dict:
         return self.analyze(np.asarray(waveform, dtype=np.float32), int(sample_rate or SR))
 
-    def predict(self, audio_path: str | Path) -> dict:
+    def predict(self, audio_path: str | Path, channel: str = DEFAULT_CHANNEL) -> dict:
         wav, sr = load_audio_file(audio_path)
-        return self.analyze(wav, sr)
+        return self.analyze(wav, sr, channel)
 
 
 # ---------------------------------------------------------------------- shared instance
@@ -175,8 +194,13 @@ class StreamingSession:
     """
 
     def __init__(self, detector: VoiceSpoofDetector, buffer_seconds: float = 6.0,
-                 min_seconds: float = 4.0, ema_alpha: float = 0.5, alert_consecutive: int = 2):
+                 min_seconds: float = 4.0, ema_alpha: float = 0.5, alert_consecutive: int = 2,
+                 channel: str = DEFAULT_CHANNEL):
         self.det = detector
+        self.channel = channel
+        # 0 = no volume check (the original speakerphone behaviour)
+        self.min_rms = float(detector.profile(channel).get("min_rms", 0.0))
+        self.alert_seconds: float | None = None
         self.max_len = int(buffer_seconds * SR)
         self.min_len = int(min_seconds * SR)
         self.alpha = ema_alpha
@@ -204,13 +228,23 @@ class StreamingSession:
                 return {"status": "BUFFERING", "buffered_seconds": round(len(self.buf) / SR, 2),
                         "call_seconds": round(self.total_seconds, 2)}
 
-            res = self.det.analyze(self.buf, SR)
+            rms = float(np.sqrt(np.mean(self.buf ** 2)))
+            if rms < self.min_rms:
+                # Silence is not evidence either way: do not score it.
+                self.consecutive = 0
+                return {"status": "SILENT", "rms": round(rms, 5),
+                        "call_seconds": round(self.total_seconds, 2),
+                        "calibration_profile": self.channel}
+
+            res = self.det.analyze(self.buf, SR, self.channel)
             margin = _logit(res["risk_score"])
             self.ema = margin if self.ema is None else self.alpha * margin + (1 - self.alpha) * self.ema
             smoothed = _sigmoid(self.ema)
             flagged = smoothed >= 0.5 and res["sufficient_audio"]
             self.consecutive = self.consecutive + 1 if flagged else 0
             new_alert = self.consecutive == self.alert_consecutive
+            if new_alert and not self.alerted:
+                self.alert_seconds = round(self.total_seconds, 2)
             self.alerted = self.alerted or new_alert
             self.updates += 1
             self.peak_risk = max(self.peak_risk, smoothed)
@@ -225,6 +259,7 @@ class StreamingSession:
                 "consecutive_flagged": self.consecutive,
                 "call_seconds": round(self.total_seconds, 2),
                 "updates": self.updates,
+                "rms": round(rms, 5),
                 "peak_risk_score": round(self.peak_risk, 4),
             })
             res.pop("window_scores", None)
@@ -233,6 +268,8 @@ class StreamingSession:
     def summary(self) -> dict:
         return {"call_seconds": round(self.total_seconds, 2), "updates": self.updates,
                 "ever_alerted": self.alerted, "peak_risk_score": round(self.peak_risk, 4),
+                "alert_time_seconds": self.alert_seconds, "calibration_profile": self.channel,
+                "model_version": MODEL_VERSION,
                 "risk_timeline": self.history[-300:]}
 
 
@@ -244,13 +281,13 @@ class SessionStore:
         self.idle = idle_timeout_s
         self._lock = threading.Lock()
 
-    def get(self, session_id: str) -> StreamingSession:
+    def get(self, session_id: str, channel: str = DEFAULT_CHANNEL) -> StreamingSession:
         with self._lock:
             now = time.time()
             for k in [k for k, s in self.sessions.items() if now - s.last_seen > self.idle]:
                 del self.sessions[k]
             if session_id not in self.sessions:
-                self.sessions[session_id] = StreamingSession(get_shared_detector())
+                self.sessions[session_id] = StreamingSession(get_shared_detector(), channel=channel)
             return self.sessions[session_id]
 
     def close(self, session_id: str) -> dict | None:

@@ -15,3 +15,6 @@ optimum==1.14.0
 pydantic==2.5.0
 python-jose==3.3.0
 bcrypt==4.0.1
+python-dotenv
+firebase-admin
+requests
