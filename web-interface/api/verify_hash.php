@@ -1,36 +1,18 @@
 <?php
-// api/verify_hash.php - SHA-256 Live Evidence Integrity Endpoint
+// The stored hash of one call. A file is compared with it on live_verify.php.
 require_once '../config.php';
-require_once '../data/cases.php';
 checkInvestigatorAuth();
-
 header('Content-Type: application/json');
-
-$case_id = $_GET['id'] ?? $_POST['case_id'] ?? '';
-$case = getCase($case_id);
-
+$case = getCase($_GET['id'] ?? $_POST['case_id'] ?? '');
 if (!$case) {
-    echo json_encode([
-        'status'  => 'ERROR',
-        'message' => 'Case ID not found.'
-    ]);
+    http_response_code(404);
+    echo json_encode(['status' => 'ERROR', 'message' => 'Case not found.']);
     exit;
 }
-
-// In production, compute hash of the actual audio file: hash_file('sha256', $filePath)
-$stored_hash  = $case['audio_hash'];
-$current_hash = $case['audio_hash']; // Simulating matching hash
-
-$is_valid = ($stored_hash === $current_hash);
-
 echo json_encode([
-    'status'       => 'SUCCESS',
-    'case_id'      => $case['case_id'],
-    'stored_hash'  => $stored_hash,
-    'current_hash' => $current_hash,
-    'verified'     => $is_valid,
-    'verified_at'  => gmdate('Y-m-d H:i:s') . ' UTC',
-    'verified_by'  => $_SESSION['user'] ?? 'INV-001',
-    'message'      => $is_valid ? 'Integrity confirmed. Audio file untouched.' : 'TAMPER WARNING: Hash mismatch detected!'
+    'status'      => $case['audio_hash'] ? 'HASH STORED' : 'NO HASH',
+    'case_id'     => $case['case_id'],
+    'stored_hash' => $case['audio_hash'],
+    'verified'    => null,
+    'message'     => $case['audio_hash'] ? 'Compare the audio file on the Hash Check page.' : 'No hash',
 ]);
-exit;

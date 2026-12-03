@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/grant_service.dart';
 import '../theme/app_theme.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -35,17 +36,22 @@ class SettingsScreen extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           _buildSection(
+            title: 'Sharing',
+            children: const [_SharingSwitch()],
+          ),
+          const SizedBox(height: 16),
+          _buildSection(
             title: 'General',
             children: [
               _buildTile(
                 icon: Icons.shield_outlined,
                 title: 'Privacy & Data Handling',
-                subtitle: 'Your audio is processed securely on-device',
+                subtitle: 'How your call audio and logs are used',
                 onTap: () {
                   _showInfoDialog(
                     context,
                     'Privacy & Data Handling',
-                    'All call audio streams and voice forensic evaluations are processed locally on your device hardware to ensure total user data privacy and compliance.',
+                    'During a call, short audio clips are sent to the Vishing Shield server to check for an AI voice. The server deletes each clip after checking it. The result is saved in your call log. An investigator can see your logs only if you turn on sharing.',
                   );
                 },
               ),
@@ -146,6 +152,59 @@ class SettingsScreen extends StatelessWidget {
       subtitle: Text(subtitle, style: AppTheme.bodySmall),
       trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
       onTap: onTap,
+    );
+  }
+}
+
+/// Turns sharing with the investigator on or off.
+class _SharingSwitch extends StatefulWidget {
+  const _SharingSwitch();
+
+  @override
+  State<_SharingSwitch> createState() => _SharingSwitchState();
+}
+
+class _SharingSwitchState extends State<_SharingSwitch> {
+  bool? _sharing; // null while loading or saving
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    bool sharing = false;
+    try {
+      sharing = await GrantService.isSharing();
+    } catch (_) {}
+    if (mounted) setState(() => _sharing = sharing);
+  }
+
+  Future<void> _change(bool value) async {
+    final before = _sharing;
+    setState(() => _sharing = null);
+    try {
+      await GrantService.setSharing(value);
+      if (mounted) setState(() => _sharing = value);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _sharing = before);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save. Please try again.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile(
+      title: const Text('Share call logs with the investigator',
+          style: TextStyle(color: AppTheme.textPrimary)),
+      subtitle: const Text('Turn this off to stop sharing at once',
+          style: AppTheme.bodySmall),
+      value: _sharing ?? false,
+      onChanged: _sharing == null ? null : _change,
     );
   }
 }

@@ -135,7 +135,9 @@ class CallStreamProcessor {
 
     try {
       final doc = await FirebaseFirestore.instance
-          .collection('system_state')
+          .collection('users')
+          .doc(FirebaseAuth.instance.currentUser?.uid ?? 'signed-out')
+          .collection('state')
           .doc('latest_call')
           .get();
       final data = doc.data();
@@ -499,10 +501,14 @@ class CallStreamProcessor {
       if (Firebase.apps.isEmpty) {
         await Firebase.initializeApp();
       }
-      final email = FirebaseAuth.instance.currentUser?.email ??
-          'unknown@vishingshield.local';
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) {
+        debugPrint('Not signed in: call verdict not logged.');
+        return;
+      }
       await FirebaseFirestore.instance.collection('call_logs').add({
-        'userEmail': email,
+        'ownerUid': user.uid,
+        'userEmail': user.email,
         'phone_number': phoneNumber,
         'contact_name': contactName,
         'status': status,
@@ -520,7 +526,7 @@ class CallStreamProcessor {
         'micMeanRms': meanRms,
         'recordingFile': recordingFile,
         'autoDropped': autoDropped,
-        'modelVersion': 'wav2vec2-base-asv-ft-v2',
+        'modelVersion': 'wav2vec2-base-asv-ft-v3',
         'timestamp': FieldValue.serverTimestamp(),
       });
     } catch (e) {

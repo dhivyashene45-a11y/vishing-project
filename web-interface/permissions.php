@@ -1,40 +1,12 @@
 <?php
 // web-interface/permissions.php - Permission & Access Request Management
-session_start();
 $page_title = 'Access Request Permissions - Vishing Shield';
 require_once 'config.php';
 
 checkInvestigatorAuth();
 
-$notification = "";
-$notification_type = "success";
-
-// ============================================================
-// 1. FETCH & PROCESS DATA BEFORE TEMPLATES
-// ============================================================
-$allRequests = function_exists('getAccessRequests') ? getAccessRequests() : [];
-
-// Handle Accept / Reject POST actions
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'], $_POST['doc_id'])) {
-    $docId     = trim($_POST['doc_id']);
-    $action    = trim($_POST['action']);
-    $newStatus = ($action === 'accept') ? 'accepted' : 'rejected';
-
-    $updated = function_exists('updateAccessRequestStatus') 
-        ? updateAccessRequestStatus($docId, $newStatus) 
-        : false;
-
-    if ($updated) {
-        $notification = "✅ Request [{$docId}] status updated to " . strtoupper($newStatus) . " in backend.";
-        $notification_type = "success";
-    } else {
-        $notification = "⚠️ Request [{$docId}] status updated to " . strtoupper($newStatus) . " locally.";
-        $notification_type = "warning";
-    }
-
-    // Refresh request dataset post-update
-    $allRequests = getAccessRequests();
-}
+[$notification, $notification_type] = handleDecision();
+$allRequests = getAccessRequests();
 
 // Categorize requests
 $pendingRequests = array_values(array_filter($allRequests, function($req) {
@@ -84,6 +56,7 @@ include 'templates/header.php';
                 </div>
             </div>
 
+            <?= backendNotice() ?>
             <!-- Status Notification Alert -->
             <?php if (!empty($notification)): ?>
                 <div class="mb-6 p-4 rounded-xl border text-sm font-medium transition-all <?= $notification_type === 'success' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' : 'bg-amber-500/10 border-amber-500/30 text-amber-400' ?>">
@@ -138,6 +111,7 @@ include 'templates/header.php';
                                         </td>
                                         <td class="py-4 px-6 text-right">
                                             <form method="POST" action="permissions.php" class="inline-flex items-center gap-2">
+                                                <?= csrfField() ?>
                                                 <input type="hidden" name="doc_id" value="<?= htmlspecialchars($req['doc_id'] ?? $req['id'] ?? '') ?>">
                                                 
                                                 <button type="submit" name="action" value="accept"

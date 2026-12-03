@@ -11,11 +11,6 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, 
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-try:
-    from google.cloud import firestore  # type: ignore
-except ImportError:
-    firestore = None
-
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("vishing-api")
 
@@ -29,18 +24,13 @@ from dotenv import load_dotenv  # noqa: E402
 load_dotenv(BASE_DIR / ".env")
 
 # Import through the package path only, so every module shares ONE loaded model.
-from app.core.firebase import verify_bearer  # noqa: E402
+from app.core.firebase import current_user, get_db, verify_bearer  # noqa: E402
+from app.services.call_logs import user_call_logs  # noqa: E402
 from app.models.wav2vec2_model import CHANNELS, VoiceSpoofDetector, get_shared_detector  # noqa: E402
 
 cred_path = BASE_DIR / "vishing-project-fyp-firebase-adminsdk-fbsvc-a6016a9d49.json"
 if cred_path.exists():
     os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(cred_path)
-
-try:
-    db = firestore.Client() if firestore is not None else None
-except Exception as e:
-    db = None
-    print(f"Warning: Firestore client failed to initialize: {e}")
 
 app = FastAPI(
     title="Vishing Detection ML API",
@@ -84,27 +74,19 @@ except Exception as exc:
 from app.api.endpoints.investigator import router as investigator_router  # noqa: E402
 from app.api.endpoints.voip import router as voip_router  # noqa: E402
 
+from app.api.endpoints.otp import router as otp_router  # noqa: E402
+
 app.include_router(voip_router, prefix="/api/v1")
+app.include_router(otp_router, prefix="/api/v1")
 app.include_router(investigator_router, prefix="/api/v1")
 
 
 @app.get("/api/v1/call-logs")
-def get_call_logs(user_email: str = Query(...), is_spoofed: Optional[bool] = Query(None)):
-    if db is None:
-        raise HTTPException(status_code=503, detail="Firestore is unavailable")
-
-    query = db.collection("call_logs").where("userEmail", "==", user_email)
-
+def get_call_logs(is_spoofed: Optional[bool] = Query(None), user: dict = Depends(current_user)):
+    """The signed-in user's own call logs, and nobody else's."""
+    logs = user_call_logs(get_db(), user["uid"], user.get("email"), bool(user.get("email_verified")))
     if is_spoofed is not None:
-        query = query.where("isSpoofed", "==", is_spoofed)
-
-    docs = query.stream()
-    logs = []
-    for doc in docs:
-        data = doc.to_dict() or {}
-        data["doc_id"] = doc.id
-        logs.append(data)
-
+        logs = [x for x in logs if bool(x.get("isSpoofed")) == is_spoofed]
     return logs
 
 
@@ -189,8 +171,7 @@ async def analyze_call(
     include_windows: bool = Form(False),
     channel: str = Form("speaker"),
     authorization: Optional[str] = Header(None),
-    audio_path: Optional[str] = Form(None),
-    audio: Optional[UploadFile] = File(None),
+    audio: UploadFile = File(...),
     authenticated: bool = Depends(verify_token),
 ):
     """
@@ -201,27 +182,19 @@ async def analyze_call(
         raise HTTPException(status_code=400, detail=f"channel must be one of: {', '.join(CHANNELS)}")
     if channel == "voip":
         verify_bearer(authorization)
-        if audio is None:
-            raise HTTPException(status_code=400, detail="channel=voip needs an uploaded audio file.")
     if spoof_detector is None:
         raise HTTPException(status_code=503, detail="VoiceSpoofDetector is not loaded.")
 
     temp_file_path = None
     try:
-        if audio:
-            suffix = Path(audio.filename or "chunk.wav").suffix or ".wav"
-            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-                shutil.copyfileobj(audio.file, tmp)
-                temp_file_path = tmp.name
-            file_to_process = temp_file_path
-        else:
-            file_to_process = audio_path
-
-        if not file_to_process or not os.path.exists(file_to_process):
-            raise HTTPException(status_code=400, detail="Valid audio file or audio_path is required.")
+        # Only uploaded audio is read. A path on the server is never accepted.
+        suffix = Path(audio.filename or "chunk.wav").suffix or ".wav"
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            shutil.copyfileobj(audio.file, tmp)
+            temp_file_path = tmp.name
 
         try:
-            voice = spoof_detector.predict(file_to_process, channel)
+            voice = spoof_detector.predict(temp_file_path, channel)
         except (ValueError, RuntimeError) as exc:
             raise HTTPException(status_code=400, detail=f"Could not read audio: {exc}")
 

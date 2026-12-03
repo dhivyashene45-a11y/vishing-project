@@ -87,21 +87,19 @@ document.addEventListener("DOMContentLoaded", function () {
   function showToast(alert) {
     const toast = document.createElement('div');
     toast.className = 'vishing-toast';
-    toast.innerHTML = `
-      <div class="vishing-toast-header">
-        <span>⚠️ Intercepted Spam Call</span>
-        <span style="font-size:11px; color:#9ca3af;">${alert.timestamp.split(' ')[1] || ''}</span>
-      </div>
-      <div class="vishing-toast-body">
-        <strong>User:</strong> ${alert.userEmail}<br/>
-        <strong>Blocked Number:</strong> <span style="color:#f87171;">${alert.phoneNumber}</span>
-      </div>
-      <button class="vishing-toast-btn">Investigate Forensic Logs</button>
-    `;
-
-    toast.querySelector('.vishing-toast-btn').addEventListener('click', function () {
-      // Directs investigator straight to analysis page with parameters pre-filled
-      window.location.href = `analysis.php?user_email=${encodeURIComponent(alert.userEmail)}&phone=${encodeURIComponent(alert.phoneNumber)}`;
+    // textContent, not innerHTML: the values come from call data.
+    const add = (tag, cls, text) => {
+      const el = document.createElement(tag);
+      el.className = cls;
+      el.textContent = text;
+      toast.appendChild(el);
+      return el;
+    };
+    add('div', 'vishing-toast-header', 'Flagged call  ' + (alert.timestamp.split(' ')[1] || ''));
+    add('div', 'vishing-toast-body', 'User: ' + alert.userEmail);
+    add('div', 'vishing-toast-body', 'Caller: ' + alert.phoneNumber);
+    add('button', 'vishing-toast-btn', 'Open call').addEventListener('click', function () {
+      window.location.href = 'forensics.php?id=' + encodeURIComponent(alert.id);
     });
 
     container.appendChild(toast);

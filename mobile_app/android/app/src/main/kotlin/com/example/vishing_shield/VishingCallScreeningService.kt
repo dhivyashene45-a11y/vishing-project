@@ -53,9 +53,11 @@ class VishingCallScreeningService : CallScreeningService() {
             .apply()
 
         try {
-            FirebaseFirestore.getInstance()
-                .collection("system_state")
-                .document("latest_call")
+            // Stored under the user's own account, so other users cannot read it.
+            val uid = FirebaseAuth.getInstance().currentUser?.uid
+            if (uid != null) FirebaseFirestore.getInstance()
+                .collection("users").document(uid)
+                .collection("state").document("latest_call")
                 .set(
                     hashMapOf(
                         "phone_number" to rawIncomingNumber,
@@ -97,7 +99,7 @@ class VishingCallScreeningService : CallScreeningService() {
                 phoneNumber = rawIncomingNumber,
                 contactName = resolvedContactName ?: "Unknown Caller",
                 status = "High",
-                confidence = 0.95,
+                confidence = 0.0,
                 reason = blockReason
             )
             return
@@ -210,16 +212,15 @@ class VishingCallScreeningService : CallScreeningService() {
     ) {
         try {
             val db = FirebaseFirestore.getInstance()
-            val userEmail = try {
-                FirebaseAuth.getInstance().currentUser?.email ?: ""
-            } catch (_: Exception) { "" }
+            val user = FirebaseAuth.getInstance().currentUser ?: return
 
             val logData = hashMapOf(
-                "userEmail" to userEmail,
+                "ownerUid" to user.uid,
+                "userEmail" to (user.email ?: ""),
                 "phone_number" to phoneNumber,
                 "contact_name" to contactName,
                 "status" to status,
-                "isSpoofed" to (status.equals("High", ignoreCase = true)),
+                "isSpoofed" to false, // blocked by number only; the voice was not analysed
                 "contact_type" to if (contactName == "Unknown Caller") "Unknown" else "Saved Contact",
                 "confidenceScore" to confidence,
                 "terminationReason" to reason,

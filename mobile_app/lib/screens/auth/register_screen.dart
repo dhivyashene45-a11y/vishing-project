@@ -47,19 +47,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
     });
 
     try {
-      try {
-        await FirebaseAuth.instance
-            .createUserWithEmailAndPassword(email: email, password: password);
-      } catch (_) {}
-
-      // Fixed line 55 syntax typo: .collection('users')
-      await FirebaseFirestore.instance.collection('users').add({
-        'fullName': name,
-        'email': email,
-        'authProvider': 'email',
-        'role': 'user',
-        'createdAt': FieldValue.serverTimestamp(),
-      });
+      final credential = await FirebaseAuth.instance
+          .createUserWithEmailAndPassword(email: email, password: password);
+      await _saveProfile(credential.user!, name, 'email');
 
       final response = await OtpService.sendEmailOtp(email);
 
@@ -76,11 +66,28 @@ class _RegisterScreenState extends State<RegisterScreen> {
         setState(
             () => _errorMessage = response['message'] ?? 'Failed to send OTP.');
       }
+    } on FirebaseAuthException catch (e) {
+      if (mounted) {
+        setState(() => _errorMessage = e.code == 'email-already-in-use'
+            ? 'This email already has an account. Please log in.'
+            : (e.message ?? 'Registration failed.'));
+      }
     } catch (e) {
       setState(() => _errorMessage = 'Registration failed: ${e.toString()}');
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  /// One profile per account, stored under the user's own UID.
+  Future<void> _saveProfile(User user, String name, String provider) {
+    return FirebaseFirestore.instance.collection('users').doc(user.uid).set({
+      'fullName': name,
+      'email': user.email,
+      'authProvider': provider,
+      'role': 'user',
+      'createdAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
   }
 
   /// Google Sign-Up / Sign-In via Google
@@ -116,13 +123,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       final User? user = userCredential.user;
 
       if (user != null && user.email != null) {
-        await FirebaseFirestore.instance.collection('users').add({
-          'fullName': user.displayName ?? 'Google User',
-          'email': user.email,
-          'authProvider': 'google',
-          'role': 'user',
-          'createdAt': FieldValue.serverTimestamp(),
-        });
+        await _saveProfile(user, user.displayName ?? 'Google User', 'google');
 
         final response = await OtpService.sendEmailOtp(user.email!);
 

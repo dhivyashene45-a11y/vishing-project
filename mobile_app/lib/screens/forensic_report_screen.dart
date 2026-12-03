@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import '../services/call_log_service.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:open_file/open_file.dart';
 import 'package:pdf/pdf.dart';
@@ -333,12 +334,8 @@ class ForensicReportScreen extends StatelessWidget {
         backgroundColor: const Color(0xFF1E293B),
         elevation: 0,
       ),
-      body: StreamBuilder<QuerySnapshot>(
-        // Querying 'call_logs' ordered by timestamp avoids composite index errors
-        stream: FirebaseFirestore.instance
-            .collection('call_logs')
-            .orderBy('timestamp', descending: true)
-            .snapshots(includeMetadataChanges: true),
+      body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: CallLogService.ownLogs(),
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
@@ -354,8 +351,9 @@ class ForensicReportScreen extends StatelessWidget {
           }
 
           // Filter strictly for High-risk suspected calls (and optional specific blockedNumber)
-          final suspectedDocs = snapshot.data!.docs.where((doc) {
-            final data = doc.data() as Map<String, dynamic>;
+          final suspectedDocs =
+              CallLogService.newestFirst(snapshot.data!).where((doc) {
+            final data = doc.data();
             final status = (data['status'] ?? '').toString().toLowerCase();
             if (status != 'high') return false;
 
@@ -381,7 +379,7 @@ class ForensicReportScreen extends StatelessWidget {
             padding: const EdgeInsets.all(16),
             itemCount: suspectedDocs.length,
             itemBuilder: (context, index) {
-              final data = suspectedDocs[index].data() as Map<String, dynamic>;
+              final data = suspectedDocs[index].data();
               final number = (data['phone_number'] ??
                       data['phoneNumber'] ??
                       'Unknown Number')

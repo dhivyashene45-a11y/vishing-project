@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../screens/home_screen.dart';
+import '../../services/grant_service.dart';
 import '../../theme/app_theme.dart';
 
 class TermsPermissionScreen extends StatefulWidget {
@@ -93,28 +94,8 @@ class _TermsPermissionScreenState extends State<TermsPermissionScreen> {
             },
             SetOptions(merge: true));
 
-        // 2. Synchronize request into 'investigator_requests' collection
-        final requestRef = FirebaseFirestore.instance
-            .collection('investigator_requests')
-            .doc(user.uid);
-
-        if (_isInvestigatorConsentGiven) {
-          batch.set(
-              requestRef,
-              {
-                'userId': user.uid,
-                'userUid': user.uid,
-                'userEmail': user.email,
-                'investigatorEmail': _defaultInvestigatorEmail,
-                'status': 'pending', // Matches PHP query filter
-                'requestedAt': FieldValue.serverTimestamp(),
-              },
-              SetOptions(merge: true));
-        } else {
-          batch.delete(requestRef);
-        }
-
         await batch.commit();
+        await GrantService.setSharing(_isInvestigatorConsentGiven);
       }
 
       if (mounted) {

@@ -1,140 +1,12 @@
 <?php
 // index.php - Investigator Dashboard (Primary Entry Point)
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
 $page_title = 'Investigator Dashboard - Vishing Shield';
 require_once 'config.php';
 
-if (file_exists('data/cases.php')) {
-    require_once 'data/cases.php';
-}
-
 checkInvestigatorAuth();
 
-$notification = "";
-$notification_type = "success";
-
-// Track deleted case IDs/emails in session so deleted items stay removed in UI
-if (!isset($_SESSION['deleted_cases'])) {
-    $_SESSION['deleted_cases'] = [];
-}
-
-// ============================================================
-// 1. FETCH LIVE DATA
-// ============================================================
-$accessRequests = function_exists('getAccessRequests') ? getAccessRequests() : [];
-
-if (empty($accessRequests)) {
-    if (!isset($_SESSION['access_requests_fallback'])) {
-        $_SESSION['access_requests_fallback'] = [
-            ['doc_id' => 'req-001', 'id' => 'REQ-9012', 'userEmail' => 'user.alpha@victim-org.com',   'requestedAt' => '2026-10-02 10:30:00', 'status' => 'pending',  'totalCalls' => 12, 'spoofedCalls' => 3, 'realCalls' => 9],
-        ];
-    }
-    $accessRequests = $_SESSION['access_requests_fallback'];
-}
-
-// ============================================================
-// 2. HANDLE POST ACCEPT / REJECT / DELETE CASE ACTIONS
-// ============================================================
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
-    $action = trim($_POST['action']);
-
-    if ($action === 'delete_case' && isset($_POST['target_key'])) {
-        $targetKey = trim($_POST['target_key']);
-        $targetEmail = strtolower(trim($_POST['target_email'] ?? ''));
-
-        if ($targetKey !== '') {
-            $_SESSION['deleted_cases'][$targetKey] = true;
-        }
-        if ($targetEmail !== '') {
-            $_SESSION['deleted_cases']['email:' . $targetEmail] = true;
-        }
-
-        // Also update session fallback if present
-        if (!empty($_SESSION['access_requests_fallback'])) {
-            $_SESSION['access_requests_fallback'] = array_values(array_filter(
-                $_SESSION['access_requests_fallback'],
-                function ($r) use ($targetKey, $targetEmail) {
-                    $idMatch = (($r['doc_id'] ?? '') === $targetKey) || (($r['id'] ?? '') === $targetKey);
-                    $emailMatch = ($targetEmail !== '' && strtolower(trim($r['userEmail'] ?? '')) === $targetEmail);
-                    return !($idMatch || $emailMatch);
-                }
-            ));
-        }
-
-        // Attempt optional helper if defined in config.php
-        if (function_exists('deleteAccessRequest')) {
-            deleteAccessRequest($targetKey);
-        } elseif (function_exists('updateAccessRequestStatus')) {
-            updateAccessRequestStatus($targetKey, 'revoked');
-        }
-
-        $notification = "🗑️ Authorized case removed from active dashboard.";
-        $notification_type = "warning";
-    } elseif (isset($_POST['doc_id']) && ($action === 'accept' || $action === 'reject')) {
-        $docId     = trim($_POST['doc_id']);
-        $newStatus = ($action === 'accept') ? 'accepted' : 'rejected';
-
-        $success = function_exists('updateAccessRequestStatus') 
-            ? updateAccessRequestStatus($docId, $newStatus) 
-            : false;
-
-        foreach ($accessRequests as &$req) {
-            if (($req['doc_id'] ?? '') === $docId || ($req['id'] ?? '') === $docId) {
-                $req['status'] = $newStatus;
-                $reqKey = $req['doc_id'] ?? $req['id'] ?? '';
-                $reqEmail = strtolower(trim($req['userEmail'] ?? ''));
-                unset($_SESSION['deleted_cases'][$reqKey]);
-                if ($reqEmail !== '') {
-                    unset($_SESSION['deleted_cases']['email:' . $reqEmail]);
-                }
-                break;
-            }
-        }
-        unset($req);
-        $_SESSION['access_requests_fallback'] = $accessRequests;
-
-        $notification = $success
-            ? "✅ Access request updated to " . strtoupper($newStatus) . " in Firestore database."
-            : "⚠️ Decision updated to " . strtoupper($newStatus) . " locally.";
-
-        $notification_type = $success ? "success" : "warning";
-    }
-}
-
-// Filter out cases deleted during this session
-$accessRequests = array_values(array_filter($accessRequests, function ($r) {
-    $key = $r['doc_id'] ?? ($r['id'] ?? '');
-    $email = strtolower(trim($r['userEmail'] ?? ''));
-    if ($key !== '' && !empty($_SESSION['deleted_cases'][$key])) {
-        return false;
-    }
-    if ($email !== '' && !empty($_SESSION['deleted_cases']['email:' . $email])) {
-        return false;
-    }
-    return true;
-}));
-
-// Fetch all Firestore logs and compute accurate per-user counts
-$allLogs = fetchAllFirestoreCallLogs();
-foreach ($accessRequests as &$req) {
-    $email = strtolower(trim($req['userEmail'] ?? ''));
-    if ($email !== '' && $email !== 'unknown user') {
-        $matchingLogs = array_values(array_filter(
-            $allLogs,
-            fn($l) => strtolower(trim($l['userEmail'] ?? '')) === $email
-        ));
-        $req['totalCalls']   = count($matchingLogs);
-        $req['spoofedCalls'] = count(array_filter($matchingLogs, fn($l) => !empty($l['is_spoofed'])));
-        $req['realCalls']    = $req['totalCalls'] - $req['spoofedCalls'];
-    } else {
-        $req['totalCalls']   = (int)($req['totalCalls'] ?? 0);
-        $req['spoofedCalls'] = (int)($req['spoofedCalls'] ?? 0);
-        $req['realCalls']    = max(0, $req['totalCalls'] - $req['spoofedCalls']);
-    }
-}
-unset($req);
+[$notification, $notification_type] = handleDecision();
+$accessRequests = getAccessRequests();
 
 // ============================================================
 // 3. CATEGORIZE STATUSES & GLOBAL TELEMETRY
@@ -143,7 +15,7 @@ $pendingRequests  = array_values(array_filter($accessRequests, fn($r) => strtolo
 $acceptedCases    = array_values(array_filter($accessRequests, fn($r) => strtolower($r['status'] ?? '') === 'accepted'));
 $rejectedRequests = array_values(array_filter($accessRequests, fn($r) => strtolower($r['status'] ?? '') === 'rejected'));
 
-$authorizedCalls  = getForensicCalls('Default Case', false);
+$authorizedCalls  = getForensicCalls('All users', false);
 $authorizedSpoof  = array_values(array_filter($authorizedCalls, fn($c) => !empty($c['is_spoofed'])));
 
 $selectedUserEmail = $_GET['user_email'] ?? null;
@@ -160,6 +32,7 @@ if ($selectedUserEmail) {
 }
 
 $selectedUserSpoofedCalls = $selectedUser ? getForensicCalls($selectedUser['userEmail'], true) : [];
+$authentic = $selectedUser ? count(array_filter(getForensicCalls($selectedUser['userEmail'], false), fn($c) => $c['verdict'] === 'AUTHENTIC')) : 0;
 $pending_notifications = $pendingRequests;
 
 include 'templates/header.php';
@@ -188,9 +61,6 @@ include 'templates/header.php';
                     </p>
                 </div>
                 <div class="flex items-center gap-3">
-                    <span class="px-3 py-1.5 text-xs font-mono font-semibold rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                        <i class="fa-solid fa-circle text-[8px] mr-2 animate-pulse"></i>ONLINE
-                    </span>
                     <?php if ($selectedUser): ?>
                         <a href="index.php" class="px-4 py-2 bg-slate-800/60 text-slate-300 border border-slate-700 rounded-xl text-xs font-semibold hover:bg-slate-700 transition">
                             <i class="fa-solid fa-arrow-left mr-1"></i>Back to Overview
@@ -203,6 +73,7 @@ include 'templates/header.php';
                 </div>
             </header>
 
+            <?= backendNotice() ?>
             <div class="p-6 space-y-6 max-w-7xl">
 
                 <!-- NOTIFICATION BANNER -->
@@ -221,15 +92,15 @@ include 'templates/header.php';
                             <p class="text-3xl font-bold text-white font-mono mt-2"><?= $selectedUser['totalCalls'] ?></p>
                         </div>
                         <div class="bg-gradient-to-br from-rose-500/15 via-[#111625] to-[#111625] rounded-xl p-5 border border-rose-400/50 shadow-lg shadow-rose-950/30">
-                            <p class="text-xs text-rose-300 font-mono uppercase font-semibold">Spoofed / Spam</p>
+                            <p class="text-xs text-rose-300 font-mono uppercase font-semibold">Flagged calls</p>
                             <p class="text-3xl font-bold text-rose-400 font-mono mt-2"><?= count($selectedUserSpoofedCalls) ?></p>
                         </div>
                         <div class="bg-gradient-to-br from-emerald-500/15 via-[#111625] to-[#111625] rounded-xl p-5 border border-emerald-400/50 shadow-lg shadow-emerald-950/30">
                             <p class="text-xs text-emerald-300 font-mono uppercase font-semibold">Authentic</p>
-                            <p class="text-3xl font-bold text-emerald-400 font-mono mt-2"><?= $selectedUser['realCalls'] ?></p>
+                            <p class="text-3xl font-bold text-emerald-400 font-mono mt-2"><?= $authentic ?></p>
                         </div>
                         <div class="bg-gradient-to-br from-amber-500/15 via-[#111625] to-[#111625] rounded-xl p-5 border border-amber-400/50 shadow-lg shadow-amber-950/30">
-                            <p class="text-xs text-amber-300 font-mono uppercase font-semibold">Threat Score</p>
+                            <p class="text-xs text-amber-300 font-mono uppercase font-semibold">Share of calls flagged</p>
                             <p class="text-3xl font-bold text-amber-400 font-mono mt-2">
                                 <?= round((count($selectedUserSpoofedCalls) / max(1, $selectedUser['totalCalls'])) * 100, 1) ?>%
                             </p>
@@ -255,7 +126,7 @@ include 'templates/header.php';
                     <?php if ($activeTab === 'calls'): ?>
                         <div class="bg-[#111625] rounded-xl border border-slate-800/80 overflow-hidden">
                             <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
-                                <h3 class="text-base font-bold text-slate-100 font-sans">Intercepted Spam / Spoofed Calls</h3>
+                                <h3 class="text-base font-bold text-slate-100 font-sans">Calls Flagged as AI Voice</h3>
                                 <a href="calls.php?user_email=<?= urlencode($selectedUser['userEmail']) ?>" class="text-xs font-mono text-indigo-400 hover:text-indigo-300">Open Full Call View →</a>
                             </div>
                             <?php if (empty($selectedUserSpoofedCalls)): ?>
@@ -281,8 +152,8 @@ include 'templates/header.php';
                                                 <td class="py-4 px-6 font-mono text-xs text-indigo-400 font-bold">#<?= htmlspecialchars($call['case_id']) ?></td>
                                                 <td class="py-4 px-6 font-mono text-xs text-slate-400"><?= htmlspecialchars($call['timestamp']) ?></td>
                                                 <td class="py-4 px-6 font-mono text-sm text-slate-200"><?= htmlspecialchars($call['phone']) ?></td>
-                                                <td class="py-4 px-6 font-mono text-sm font-bold text-red-400"><?= $call['risk'] ?>%</td>
-                                                <td class="py-4 px-6 text-xs text-slate-300"><?= htmlspecialchars($call['termination_reason']) ?></td>
+                                                <td class="py-4 px-6 font-mono text-sm font-bold text-red-400"><?= showRisk($call['risk']) ?></td>
+                                                <td class="py-4 px-6 text-xs text-slate-300"><?= htmlspecialchars($call['reason'] ?: '—') ?></td>
                                                 <td class="py-4 px-6 text-right">
                                                     <a href="report.php?user_email=<?= urlencode($selectedUser['userEmail']) ?>"
                                                        class="px-3 py-1.5 rounded-lg text-xs font-mono text-indigo-400 bg-indigo-950/40 border border-indigo-800/50 hover:bg-indigo-900/50 transition">
@@ -316,7 +187,7 @@ include 'templates/header.php';
                                     </li>
                                     <li class="flex justify-between py-2">
                                         <span class="text-slate-400">Authentic Voice</span>
-                                        <strong class="text-emerald-400 font-mono"><?= $selectedUser['realCalls'] ?></strong>
+                                        <strong class="text-emerald-400 font-mono"><?= $authentic ?></strong>
                                     </li>
                                 </ul>
                             </div>
@@ -327,7 +198,7 @@ include 'templates/header.php';
                                 data: {
                                     labels: ['Spoofed', 'Authentic'],
                                     datasets: [{
-                                        data: [<?= count($selectedUserSpoofedCalls) ?>, <?= $selectedUser['realCalls'] ?>],
+                                        data: [<?= count($selectedUserSpoofedCalls) ?>, <?= $authentic ?>],
                                         backgroundColor: ['#ef4444', '#10b981'],
                                         borderColor: '#111625',
                                         borderWidth: 3
@@ -358,7 +229,7 @@ include 'templates/header.php';
                         <div class="relative overflow-hidden bg-gradient-to-br from-rose-500/20 via-[#1c1322] to-[#0f1524] rounded-2xl p-5 border border-rose-400/50 shadow-lg shadow-rose-950/40 ring-1 ring-rose-400/20">
                             <div class="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-rose-500 to-amber-500"></div>
                             <div class="flex items-center justify-between">
-                                <p class="text-xs text-rose-300 font-mono uppercase font-bold tracking-wider">Spoofed / Spam Alerts</p>
+                                <p class="text-xs text-rose-300 font-mono uppercase font-bold tracking-wider">Flagged calls Alerts</p>
                                 <span class="w-9 h-9 rounded-xl bg-rose-500/20 border border-rose-400/30 text-rose-300 flex items-center justify-center text-sm">
                                     <i class="fa-solid fa-triangle-exclamation"></i>
                                 </span>
@@ -442,7 +313,8 @@ include 'templates/header.php';
                                             </td>
                                             <td class="py-4 px-6 text-right">
                                                 <form method="POST" action="index.php" class="inline-flex gap-2">
-                                                    <input type="hidden" name="doc_id" value="<?= htmlspecialchars($req['doc_id'] ?? $req['id']) ?>">
+                                                    <?= csrfField() ?>
+                                                    <input type="hidden" name="doc_id" value="<?= htmlspecialchars($req['doc_id']) ?>">
                                                     <button type="submit" name="action" value="accept"
                                                             onclick="return confirm('Accept this request?');"
                                                             class="px-4 py-2 bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 rounded-lg text-xs font-bold hover:bg-emerald-600/30 transition">
@@ -491,11 +363,11 @@ include 'templates/header.php';
                                 </a>
 
                                 <form method="POST" action="index.php" class="flex-shrink-0">
-                                    <input type="hidden" name="action" value="delete_case">
-                                    <input type="hidden" name="target_key" value="<?= htmlspecialchars($caseKey) ?>">
-                                    <input type="hidden" name="target_email" value="<?= htmlspecialchars($case['userEmail'] ?? '') ?>">
+                                    <?= csrfField() ?>
+                                    <input type="hidden" name="doc_id" value="<?= htmlspecialchars($case['doc_id']) ?>">
+                                    <input type="hidden" name="action" value="reject">
                                     <button type="submit"
-                                            onclick="return confirm('Delete authorized case for <?= htmlspecialchars(addslashes($case['userEmail'] ?? 'this user')) ?>?');"
+                                            onclick="return confirm('Close this case? You can no longer see this user\'s calls.');"
                                             title="Delete Authorized Case"
                                             class="px-2.5 py-2 rounded-lg bg-rose-500/10 text-rose-400 border border-rose-500/30 hover:bg-rose-500/25 transition text-xs font-mono cursor-pointer">
                                         <i class="fa-solid fa-trash-can"></i>

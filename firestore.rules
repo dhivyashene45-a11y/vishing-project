@@ -1,0 +1,80 @@
+rules_version = '2';
+
+// NOT PUBLISHED YET. Anything not listed here is denied for every client.
+// The backend uses the Admin SDK, which these rules do not limit.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isUser(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function hasVerifiedEmail() {
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Call logs: read your own, add your own, never change or delete.
+    match /call_logs/{logId} {
+      // Old logs have no ownerUid, so they are matched by verified email.
+      allow read: if signedIn() && (
+        resource.data.ownerUid == request.auth.uid ||
+        (hasVerifiedEmail() && resource.data.userEmail == request.auth.token.email));
+
+      // VoIP logs, hashes and VoIP evidence fields are written only by the backend.
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.userEmail == request.auth.token.email
+        && request.resource.data.timestamp == request.time
+        && request.resource.data.status in ['High', 'Normal', 'No speech']
+        && request.resource.data.keys().hasOnly([
+          'ownerUid', 'userEmail', 'phone_number', 'contact_name', 'status',
+          'isSpoofed', 'contact_type', 'confidenceScore', 'terminationReason',
+          'analysesCount', 'micSilentWindows', 'callerIdFlags', 'audioSource',
+          'micMaxRms', 'micMeanRms', 'recordingFile', 'autoDropped',
+          'modelVersion', 'timestamp']);
+
+      allow update, delete: if false;
+    }
+
+    // Evidence: the owner can read it. Only the backend writes it.
+    match /forensic_records/{recordId} {
+      allow read: if signedIn() && resource.data.ownerUid == request.auth.uid;
+      allow write: if false;
+    }
+
+    // Your own profile. You cannot give yourself another role.
+    match /users/{userId} {
+      allow read: if isUser(userId);
+      allow create: if isUser(userId)
+        && request.resource.data.get('role', 'user') == 'user';
+      allow update: if isUser(userId)
+        && request.resource.data.get('role', 'user') == resource.data.get('role', 'user');
+      allow delete: if false;
+
+      match /state/{docId} {
+        allow read, write: if isUser(userId);
+      }
+      match /blocked_numbers/{docId} {
+        allow read, write: if isUser(userId);
+      }
+    }
+
+    // Your own choice to share logs with the investigator.
+    // Turning sharing on needs a verified email. Turning it off always works.
+    match /access_grants/{userId} {
+      allow read: if isUser(userId);
+      allow create, update: if isUser(userId)
+        && request.resource.data.keys().hasOnly(
+          ['granted', 'userEmail', 'investigatorEmail', 'updatedAt'])
+        && request.resource.data.granted is bool
+        && request.resource.data.userEmail == request.auth.token.email
+        && request.resource.data.updatedAt == request.time
+        && (request.resource.data.granted == false || hasVerifiedEmail());
+      allow delete: if false;
+    }
+  }
+}

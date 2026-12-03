@@ -4,37 +4,8 @@ $page_title = 'Notifications - Vishing Shield';
 require_once 'config.php';
 checkInvestigatorAuth();
 
-$message = '';$message_type = '';
-
-// Handle Accept/Reject
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'],$_POST['doc_id'])) {
-    $docId =$_POST['doc_id'];
-    $action =$_POST['action'];
-    $newStatus = ($action === 'accept') ? 'accepted' : 'rejected';
-    
-    updateFirestoreStatus($docId, $newStatus);$message = "Permission request " . strtoupper($newStatus) . " successfully.";
-    $message_type = ($action === 'accept') ? 'success' : 'danger';
-}
-
-// Get all access requests
-$all_requests = getFirestoreAccessRequests();
-
-// Enrich each request with real Firestore spoofed/total call counts
-// Enrich each request with real Firestore spoofed/total call counts
-$allLogs = fetchAllFirestoreCallLogs();
-foreach ($all_requests as &$r) {
-    $email = strtolower(trim($r['userEmail'] ?? ''));
-    $userLogs = array_filter($allLogs, function ($l) use ($email) {
-        $logEmail = strtolower(trim($l['userEmail'] ?? ''));
-        return ($logEmail === $email) || ($logEmail === '');
-    });
-    if (!empty($userLogs)) {
-        $r['totalCalls']   = count($userLogs);
-        $r['spoofedCalls'] = count(array_filter($userLogs, fn($l) => !empty($l['is_spoofed'])));
-        $r['realCalls']    = $r['totalCalls'] - $r['spoofedCalls'];
-    }
-}
-unset($r);
+[$message, $message_type] = handleDecision();
+$all_requests = getAccessRequests();
 
 // Separate by status
 $pending_requests  = array_values(array_filter($all_requests, fn($r) =>$r['status'] === 'pending'));
@@ -64,6 +35,7 @@ include 'templates/header.php';
                 </div>
             </header>
 
+            <?= backendNotice() ?>
             <div class="p-6 space-y-6">
                 <!-- Success/Error Message -->
                 <?php if ($message): ?>
@@ -113,20 +85,6 @@ include 'templates/header.php';
                                     <div>
                                         <h4 class="text-sm font-bold text-slate-100 font-sans"><?php echo htmlspecialchars($req['userEmail']); ?></h4>
                                         <p class="text-xs text-slate-400 font-mono mt-1">Request ID: <?php echo htmlspecialchars($req['id']); ?></p>
-                                        <div class="flex gap-4 mt-3 text-xs">
-                                            <span class="text-slate-400">
-                                                <i class="fa-solid fa-phone mr-1 text-indigo-400"></i>
-                                                <strong class="text-slate-200"><?php echo $req['totalCalls']; ?></strong> Total Calls
-                                            </span>
-                                            <span class="text-slate-400">
-                                                <i class="fa-solid fa-triangle-exclamation mr-1 text-red-400"></i>
-                                                <strong class="text-red-400"><?php echo $req['spoofedCalls']; ?></strong> Spoofed
-                                            </span>
-                                            <span class="text-slate-400">
-                                                <i class="fa-solid fa-check mr-1 text-emerald-400"></i>
-                                                <strong class="text-emerald-400"><?php echo $req['realCalls']; ?></strong> Real
-                                            </span>
-                                        </div>
                                         <p class="text-[10px] text-slate-500 font-mono mt-2">
                                             <i class="fa-regular fa-clock mr-1"></i>Requested: <?php echo $req['requestedAt']; ?>
                                         </p>
@@ -134,6 +92,7 @@ include 'templates/header.php';
                                 </div>
                                 <div class="flex items-center gap-2">
                                     <form method="POST" style="display:inline;">
+                                        <?= csrfField() ?>
                                         <input type="hidden" name="doc_id" value="<?php echo htmlspecialchars($req['doc_id']); ?>">
                                         <button type="submit" name="action" value="accept" class="px-4 py-2 bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 rounded-lg text-xs font-semibold hover:bg-emerald-600/30 transition">
                                             <i class="fa-solid fa-check mr-1"></i>Accept

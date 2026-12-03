@@ -1,10 +1,18 @@
 import 'dart:developer' as developer;
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 class CallBlockingService {
   static const MethodChannel _channel =
       MethodChannel('com.example.vishing_shield/role');
+
+  /// Each user has their own list.
+  static CollectionReference<Map<String, dynamic>> _blockedNumbers() =>
+      FirebaseFirestore.instance
+          .collection('users')
+          .doc(FirebaseAuth.instance.currentUser!.uid)
+          .collection('blocked_numbers');
 
   /// Prompts Android system to set Vishing Shield as the default Call Screening App
   static Future<void> requestCallScreeningRole() async {
@@ -24,7 +32,7 @@ class CallBlockingService {
   static Future<void> syncBlacklistToNative() async {
     try {
       final snapshot =
-          await FirebaseFirestore.instance.collection('blocked_numbers').get();
+          await _blockedNumbers().get();
 
       final List<String> blacklistedNumbers = snapshot.docs
           .map((doc) => doc.data()['phoneNumber'] as String? ?? '')
@@ -60,7 +68,7 @@ class CallBlockingService {
     required String riskLevel,
     double confidenceScore = 1.0,
   }) async {
-    await FirebaseFirestore.instance.collection('blocked_numbers').add({
+    await _blockedNumbers().add({
       'phoneNumber': phoneNumber,
       'reason': reason,
       'riskLevel': riskLevel,

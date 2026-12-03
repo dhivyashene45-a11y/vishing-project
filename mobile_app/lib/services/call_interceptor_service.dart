@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import '../config/app_config.dart';
 
 /// Talks to the FastAPI backend (POST /api/v1/calls/analyze).
 ///
@@ -19,7 +20,7 @@ class CallInterceptorService {
 
   /// Keep ONE base URL for the whole app (move to a shared config file if you like).
   /// Physical phone on Wi-Fi: your PC's LAN IP. With `adb reverse tcp:8000 tcp:8000`: 127.0.0.1.
-  static const String baseUrl = 'http://10.247.130.216:8000';
+  static const String baseUrl = AppConfig.backendBaseUrl;
   static const String _apiUrl = '$baseUrl/api/v1/calls/analyze';
 
   /// Instantly terminates the active call via Android TelecomManager native bridge.

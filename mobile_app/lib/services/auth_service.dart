@@ -1,11 +1,12 @@
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import '../config/app_config.dart';
 import '../models/auth_model.dart';
 
 class AuthService {
   // Use 10.0.2.2 for Android Emulator testing (Use your PC IP if testing on a physical device)
-  static const String baseUrl = 'http://10.247.130.216:8000/api/v1/auth';
+  static const String baseUrl = '${AppConfig.backendBaseUrl}/api/v1/auth';
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
 
   Future<AuthResponse> register({

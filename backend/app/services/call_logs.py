@@ -1,0 +1,62 @@
+"""Reading call_logs for one user, and turning a log into an honest dashboard row."""
+
+
+def _plain(doc) -> dict:
+    data = doc.to_dict() or {}
+    data["doc_id"] = doc.id
+    for key, value in data.items():
+        if hasattr(value, "isoformat"):
+            data[key] = value.isoformat()
+    return data
+
+
+def user_call_logs(db, uid: str, email: str | None, email_verified: bool) -> list:
+    """
+    Logs owned by this account. Old logs have no ownerUid, so they are matched by email, but
+    only if the email is verified: otherwise anyone could register someone else's address.
+    """
+    ref = db.collection("call_logs")
+    found = {d.id: _plain(d) for d in ref.where("ownerUid", "==", uid).stream()}
+    if email and email_verified:
+        for d in ref.where("userEmail", "==", email).stream():
+            log = _plain(d)
+            if log.get("ownerUid") in (None, "", uid):
+                found.setdefault(d.id, log)
+    return sorted(found.values(), key=lambda x: str(x.get("timestamp") or ""), reverse=True)
+
+
+def to_row(log: dict) -> dict:
+    """Missing values stay empty (None). Nothing is made up."""
+    reason = log.get("terminationReason") or ""
+    score = log.get("confidenceScore")
+    score = float(score) if isinstance(score, (int, float)) else None
+    if "audioAnalysis" in log:
+        verdict, score = "SIMULATED", None          # old test code wrote a fixed 0.91 score
+    elif "blacklist" in reason.lower():
+        verdict, score = "BLOCKED", None            # blocked by number; the voice was not analysed
+    elif log.get("status") == "No speech":
+        verdict, score = "NO SPEECH", None
+    elif log.get("isSpoofed") is True or log.get("status") == "High":
+        verdict = "SPOOF"
+    elif not log.get("analysesCount"):
+        verdict, score = "NOT ANALYSED", None
+    else:
+        verdict = "AUTHENTIC"
+    return {
+        "doc_id": log["doc_id"],
+        "case_id": "VF-" + log["doc_id"][:8].upper(),
+        "userEmail": log.get("userEmail") or "",
+        "phone": log.get("phone_number") or log.get("incomingNumber") or "Unknown",
+        "contact_name": log.get("contact_name") or "",
+        "timestamp": log.get("timestamp"),
+        "duration": log.get("duration"),
+        "risk": round(score * 100, 1) if score is not None else None,
+        "verdict": verdict,
+        "is_spoofed": verdict == "SPOOF",
+        "reason": reason,
+        "audio_hash": log.get("audio_hash") or log.get("sha256_hash"),
+        "analyses": log.get("analysesCount"),
+        "model_version": log.get("modelVersion"),
+        "calibration_profile": log.get("calibrationProfile"),
+        "channel": log.get("channel") or "cellular",
+    }

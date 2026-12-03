@@ -2,17 +2,15 @@
 // web-interface/config.php
 
 if (session_status() === PHP_SESSION_NONE) {
+    session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax']);
     session_start();
 }
 
 // =========================================================================
 // CONFIGURATION
 // =========================================================================
-define('FIREBASE_PROJECT_ID', 'vishing-project-fyp');
 define('BACKEND_API_URL', 'http://localhost:8000'); // Pointed to FastAPI (Port 8000)
 define('BACKEND_WS_URL', 'ws://localhost:8000');
-define('DEFAULT_INVESTIGATOR_EMAIL', 'investigator@vishingforensics.org');
-define('API_TIMEOUT', 5);
 
 function checkInvestigatorAuth() {
     $valid = ($_SESSION['investigator_logged_in'] ?? false) === true
@@ -56,370 +54,139 @@ function investigatorLogin(string $email, string $password): array {
     return ['ok' => false, 'message' => 'Invalid credentials or unauthorized investigator account.'];
 }
 
-/**
- * Normalizes item keys to support both camelCase and snake_case formats.
- */
-function normalizeAccessRequest(array $req): array {
-    $docId = $req['doc_id'] ?? $req['docId'] ?? $req['id'] ?? $req['request_id'] ?? '';
-    
-    return [
-        'doc_id'       => $docId,
-        'id'           => $req['id'] ?? $req['request_id'] ?? $docId,
-        'userEmail'    => $req['userEmail'] ?? $req['user_email'] ?? $req['email'] ?? 'Unknown User',
-        'requestedAt'  => $req['requestedAt'] ?? $req['requested_at'] ?? $req['created_at'] ?? date('Y-m-d H:i:s'),
-        'status'       => strtolower($req['status'] ?? 'pending'),
-        'totalCalls'   => (int)($req['totalCalls'] ?? $req['total_calls'] ?? 0),
-        'spoofedCalls' => (int)($req['spoofedCalls'] ?? $req['spoofed_calls'] ?? 0),
-        'realCalls'    => (int)($req['realCalls'] ?? $req['real_calls'] ?? 0),
+// =========================================================================
+// DATA: everything comes from the backend. Nothing is read from Firestore here,
+// and nothing is filled in when a value is missing.
+// =========================================================================
+
+/** Calls the backend as the logged-in investigator. Returns null on any error. */
+function backendRequest(string $method, string $path, ?array $body = null): ?array {
+    $ch = curl_init(BACKEND_API_URL . '/api/v1/investigator/' . $path);
+    $headers = ['Authorization: Bearer ' . ($_SESSION['investigator_id_token'] ?? '')];
+    $options = [
+        CURLOPT_CUSTOMREQUEST  => $method,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT        => 20,
     ];
-}
-
-/**
- * Fetch all access requests from Firestore REST API directly
- */
-function getAccessRequests() {
-    $projectId = FIREBASE_PROJECT_ID;
-    $url = "https://firestore.googleapis.com/v1/projects/{$projectId}/databases/(default)/documents/access_requests";
-
-    $ch = curl_init();
-    curl_setopt($ch, CURLOPT_URL, $url);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_TIMEOUT, API_TIMEOUT);
-    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-
+    if ($body !== null) {
+        $headers[] = 'Content-Type: application/json';
+        $options[CURLOPT_POSTFIELDS] = json_encode($body);
+    }
+    $options[CURLOPT_HTTPHEADER] = $headers;
+    curl_setopt_array($ch, $options);
     $response = curl_exec($ch);
-    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
-
-    if ($httpCode === 200 && $response) {
-        $json = json_decode($response, true);
-        if (isset($json['documents']) && is_array($json['documents'])) {
-            $requests = [];
-            foreach ($json['documents'] as $doc) {
-                $pathParts = explode('/', $doc['name']);
-                $docId = end($pathParts);
-                $fields = $doc['fields'] ?? [];
-
-                $userEmail = $fields['userEmail']['stringValue'] 
-                    ?? $fields['email']['stringValue'] 
-                    ?? $fields['user_email']['stringValue'] 
-                    ?? 'Unknown User';
-
-                $status = $fields['status']['stringValue'] ?? 'pending';
-                
-                $requestedAt = date('Y-m-d H:i:s');
-                if (isset($fields['requestedAt']['timestampValue'])) {
-                    $requestedAt = date('Y-m-d H:i:s', strtotime($fields['requestedAt']['timestampValue']));
-                } elseif (isset($fields['requestedAt']['stringValue'])) {
-                    $requestedAt = $fields['requestedAt']['stringValue'];
-                }
-
-                $requests[] = normalizeAccessRequest([
-                    'doc_id'      => $docId,
-                    'userEmail'   => $userEmail,
-                    'status'      => $status,
-                    'requestedAt' => $requestedAt,
-                ]);
-            }
-
-            if (!empty($requests)) {
-                return $requests;
-            }
-        }
-    } else {
-        error_log("Firestore REST API fetch failed. HTTP Code: $httpCode | Response: $response");
+    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $json = is_string($response) ? json_decode($response, true) : null;
+    if ($code !== 200 || !is_array($json)) {
+        $GLOBALS['backend_error'] = $code === 0
+            ? 'The backend is not reachable, so no data can be shown.'
+            : "The backend refused the request (HTTP $code), so no data can be shown.";
+        return null;
     }
-
-    if (!isset($_SESSION['access_requests_fallback'])) {
-        $_SESSION['access_requests_fallback'] = [
-            [
-                'doc_id'       => 'req-001',
-                'id'           => 'REQ-9012',
-                'userEmail'    => 'user.alpha@victim-org.com',
-                'requestedAt'  => '2026-10-02 10:30:00',
-                'status'       => 'pending',
-                'totalCalls'   => 12,
-                'spoofedCalls' => 3,
-                'realCalls'    => 9
-            ]
-        ];
-    }
-
-    return $_SESSION['access_requests_fallback'];
+    return $json;
 }
 
-/**
- * Update an access request status via Firestore REST PATCH API
- */
-function updateAccessRequestStatus($docId, $newStatus) {
-    $projectId = FIREBASE_PROJECT_ID;
-    $url = "https://firestore.googleapis.com/v1/projects/{$projectId}/databases/(default)/documents/access_requests/" . urlencode($docId) . "?updateMask.fieldPaths=status";
-
-    $payload = json_encode([
-        'fields' => [
-            'status' => [
-                'stringValue' => strtolower($newStatus)
-            ]
-        ]
-    ]);
-
-    $ch = curl_init();
-    curl_setopt($ch, CURLOPT_URL, $url);
-    curl_setopt($ch, CURLOPT_CUSTOMREQUEST, 'PATCH');
-    curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
-    curl_setopt($ch, CURLOPT_HTTPHEADER, [
-        'Content-Type: application/json',
-        'Content-Length: ' . strlen($payload)
-    ]);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_TIMEOUT, API_TIMEOUT);
-    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-
-    $result = curl_exec($ch);
-    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
-
-    return ($httpCode >= 200 && $httpCode < 300);
+function showTime(?string $iso): string {
+    $t = $iso ? strtotime($iso) : false;
+    return $t ? date('Y-m-d H:i:s', $t) : '—';
 }
 
-/**
- * Checks if a specific user email has an ACCEPTED access request status
- */
-function isCaseAuthorized($userEmail) {
-    if (empty($userEmail)) {
-        return false;
-    }
-
-    $requests = getAccessRequests();
-    foreach ($requests as $req) {
-        $email = $req['userEmail'] ?? '';
-        $status = $req['status'] ?? '';
-        
-        if (!empty($email) && strcasecmp($email, $userEmail) === 0 && strtolower($status) === 'accepted') {
-            return true;
-        }
-    }
-
-    return false;
+function showRisk($risk): string {
+    return $risk === null ? '—' : $risk . '%';
 }
 
-/**
- * Query Firestore 'call_logs' collection directly via REST API
- */
-function fetchAllFirestoreCallLogs(): array {
-    $projectId = FIREBASE_PROJECT_ID;
-    $url = "https://firestore.googleapis.com/v1/projects/{$projectId}/databases/(default)/documents/call_logs?pageSize=200";
-
-    $ch = curl_init();
-    curl_setopt($ch, CURLOPT_URL, $url);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_TIMEOUT, API_TIMEOUT);
-    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-
-    $response = curl_exec($ch);
-    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
-
-    if ($httpCode !== 200 || !$response) {
-        return [];
-    }
-
-    $json = json_decode($response, true);
-    if (!isset($json['documents']) || !is_array($json['documents'])) {
-        return [];
-    }
-
-    $records = [];
-    foreach ($json['documents'] as $doc) {
-        $pathParts = explode('/', $doc['name']);
-        $docId = end($pathParts);
-        $f = $doc['fields'] ?? [];
-
-        $userEmail = $f['userEmail']['stringValue'] ?? $f['user_email']['stringValue'] ?? '';
-        $phone = $f['phone_number']['stringValue'] ?? $f['phone']['stringValue'] ?? 'Unknown Number';
-        $contactName = $f['contact_name']['stringValue'] ?? 'Unknown Caller';
-        $status = $f['status']['stringValue'] ?? 'Normal';
-        $reason = $f['terminationReason']['stringValue'] ?? 'Flagged by Vishing Shield';
-
-        $rawConf = 0.0;
-        if (isset($f['confidenceScore']['doubleValue'])) {
-            $rawConf = (float)$f['confidenceScore']['doubleValue'];
-        } elseif (isset($f['confidenceScore']['integerValue'])) {
-            $rawConf = (float)$f['confidenceScore']['integerValue'];
-        }
-        $riskPercent = $rawConf <= 1.0 ? round($rawConf * 100, 1) : round($rawConf, 1);
-        if ($riskPercent == 0.0 && strcasecmp($status, 'High') === 0) {
-            $riskPercent = 95.0;
-        }
-
-        $isSpoofed = ($f['isSpoofed']['booleanValue'] ?? false)
-            || strcasecmp($status, 'High') === 0
-            || $riskPercent >= 50.0;
-
-        $timestamp = date('Y-m-d H:i:s');
-        if (isset($f['timestamp']['timestampValue'])) {
-            $timestamp = date('Y-m-d H:i:s', strtotime($f['timestamp']['timestampValue']));
-        }
-
-        $shortCaseId = 'VF-' . strtoupper(substr($docId, 0, 8));
-        $audioHash = $f['audio_hash']['stringValue'] ?? hash('sha256', $docId . '|' . $phone . '|' . $timestamp);
-
-        $records[] = [
-            'doc_id'             => $docId,
-            'case_id'            => $shortCaseId,
-            'report_id'          => $shortCaseId,
-            'userEmail'          => $userEmail,
-            'phone'              => $phone,
-            'phone_number'       => $phone,
-            'contact_name'       => $contactName,
-            'timestamp'          => $timestamp,
-            'analysed_at'        => $timestamp,
-            'last_accessed_at'   => date('Y-m-d H:i:s'),
-            'duration'           => $f['duration']['stringValue'] ?? '00:15',
-            'risk'               => $riskPercent,
-            'risk_score'         => $riskPercent,
-            'confidence'         => $riskPercent,
-            'risk_label'         => $isSpoofed ? 'HIGH' : 'LOW',
-            'verdict'            => $isSpoofed ? 'SPOOF' : 'AUTHENTIC',
-            'status'             => 'VERIFIED',
-            'sealed'             => $isSpoofed,
-            'is_spoofed'         => $isSpoofed,
-            'termination_reason' => $reason,
-            'audio_hash'         => $audioHash,
-            'custody_chain'      => [
-                ['action' => 'CREATED',  'timestamp' => $timestamp, 'user' => 'Mobile Sensor', 'icon' => 'plus'],
-                ['action' => 'ANALYSED', 'timestamp' => $timestamp, 'user' => 'AI Model',      'icon' => 'brain'],
-                ['action' => 'VERIFIED', 'timestamp' => $timestamp, 'user' => 'System Hash',   'icon' => 'check-double'],
-            ],
-        ];
-    }
-
-    usort($records, fn($a, $b) => strcmp($b['timestamp'], $a['timestamp']));
-    return $records;
+function showHash(?string $hash): string {
+    return $hash ?: 'No hash';
 }
 
-/**
- * Returns accepted user emails from access_requests
- */
+function verdictClass(string $verdict): string {
+    return $verdict === 'SPOOF' ? 'text-red-400' : ($verdict === 'AUTHENTIC' ? 'text-emerald-400' : 'text-slate-400');
+}
+
+/** Hides most of a number (used for calls that were not flagged). */
+function maskNumber(string $phone): string {
+    $len = strlen($phone);
+    return $len <= 6 ? str_repeat('*', $len) : substr($phone, 0, 4) . str_repeat('*', $len - 6) . substr($phone, -2);
+}
+
+/** Users who switched sharing on, with the investigator's decision. */
+function getAccessRequests(): array {
+    static $cache = null;
+    if ($cache === null) {
+        $cache = [];
+        foreach (backendRequest('GET', 'requests') ?? [] as $r) {
+            $r['id'] = $r['doc_id'];
+            $r['requestedAt'] = showTime($r['requestedAt'] ?? null);
+            $r['realCalls'] = $r['totalCalls'] - $r['spoofedCalls'];
+            $cache[] = $r;
+        }
+    }
+    return $cache;
+}
+
+function updateAccessRequestStatus($uid, $status): bool {
+    return backendRequest('POST', 'requests/' . rawurlencode($uid) . '/decision', ['status' => $status]) !== null;
+}
+
 function getAcceptedUserEmails(): array {
-    $accepted = [];
-    foreach (getAccessRequests() as $req) {
-        if (strtolower($req['status'] ?? '') === 'accepted' && !empty($req['userEmail'])) {
-            $accepted[] = strtolower(trim($req['userEmail']));
-        }
-    }
-    return array_unique($accepted);
+    $accepted = array_filter(getAccessRequests(), fn($r) => $r['status'] === 'accepted');
+    return array_values(array_map(fn($r) => strtolower($r['userEmail']), $accepted));
 }
 
-/**
- * Fetch spoofed/spam calls for an authorized user (or across all accepted users if 'Default Case')
- */
-function getForensicCalls($userEmail = 'Default Case', $onlySpoofed = true): array {
-    $acceptedEmails = getAcceptedUserEmails();
-    if (empty($acceptedEmails)) {
-        return [];
-    }
-
-    $isAllAccepted = empty($userEmail) || $userEmail === 'Default Case';
-    if (!$isAllAccepted && !in_array(strtolower(trim($userEmail)), $acceptedEmails, true)) {
-        return [];
-    }
-
-    $allLogs = fetchAllFirestoreCallLogs();
-    $filtered = [];
-
-    foreach ($allLogs as $log) {
-        if ($onlySpoofed && empty($log['is_spoofed'])) {
-            continue;
-        }
-
-        $logEmail = strtolower(trim($log['userEmail'] ?? ''));
-
-        if ($isAllAccepted) {
-            if ($logEmail === '' || in_array($logEmail, $acceptedEmails, true)) {
-                $filtered[] = $log;
-            }
-        } else {
-            if ($logEmail === strtolower(trim($userEmail)) || $logEmail === '') {
-                $filtered[] = $log;
-            }
-        }
-    }
-
-    return $filtered;
+function isCaseAuthorized($email): bool {
+    return in_array(strtolower(trim((string)$email)), getAcceptedUserEmails(), true);
 }
 
-function getScammedCallsByUser($userEmail) {
-    return getForensicCalls($userEmail, true);
+/** Calls of users who granted access. 'All users' = every accepted user. */
+function getForensicCalls($userEmail = 'All users', $onlySpoofed = true): array {
+    static $cache = null;
+    $cache ??= backendRequest('GET', 'calls') ?? [];
+    $calls = [];
+    foreach ($cache as $c) {
+        if ($onlySpoofed && !$c['is_spoofed']) continue;
+        if ($userEmail && $userEmail !== 'All users' && strcasecmp($c['userEmail'], $userEmail) !== 0) continue;
+        $c['phone_number'] = $c['phone'];
+        $c['timestamp'] = showTime($c['timestamp']);
+        $calls[] = $c;
+    }
+    return $calls;
 }
 
-function getCase($caseId) {
-    foreach (fetchAllFirestoreCallLogs() as $log) {
-        if ($log['case_id'] === $caseId || $log['doc_id'] === $caseId) {
-            return $log;
-        }
-    }
-
-    global $FORENSIC_CASES;
-    if (is_array($FORENSIC_CASES) && isset($FORENSIC_CASES[$caseId])) {
-        $c = $FORENSIC_CASES[$caseId];
-        $c['phone'] = $c['phone_number'] ?? 'Unknown Number';
-        $c['risk'] = $c['risk_score'] ?? 0;
-        $c['termination_reason'] = $c['termination_reason'] ?? 'Forensic case record';
-        return $c;
-    }
-
-    $now = date('Y-m-d H:i:s');
-    return [
-        'doc_id'             => $caseId,
-        'case_id'            => $caseId,
-        'report_id'          => $caseId,
-        'phone'              => $_GET['phone'] ?? 'Unknown Number',
-        'phone_number'       => $_GET['phone'] ?? 'Unknown Number',
-        'contact_name'       => 'Unknown Caller',
-        'timestamp'          => $now,
-        'analysed_at'        => $now,
-        'last_accessed_at'   => $now,
-        'duration'           => '00:15',
-        'risk'               => 0.0,
-        'risk_score'         => 0.0,
-        'confidence'         => 0.0,
-        'risk_label'         => 'LOW',
-        'verdict'            => 'AUTHENTIC',
-        'status'             => 'VERIFIED',
-        'sealed'             => false,
-        'is_spoofed'         => false,
-        'termination_reason' => 'No matching Firestore log found for this case ID.',
-        'audio_hash'         => hash('sha256', $caseId),
-        'custody_chain'      => [
-            ['action' => 'CREATED',  'timestamp' => $now, 'user' => 'System',   'icon' => 'plus'],
-            ['action' => 'VERIFIED', 'timestamp' => $now, 'user' => 'System',   'icon' => 'check-double'],
-        ],
-    ];
+function getForensicCasesMap($userEmail = 'All users'): array {
+    return array_column(getForensicCalls($userEmail, true), null, 'doc_id');
 }
 
-function getForensicCasesMap($userEmail = 'Default Case'): array {
-    $map = [];
-    foreach (getForensicCalls($userEmail, true) as $call) {
-        $map[$call['case_id']] = $call;
+/** One authorized call, or null. */
+function getCase($docId): ?array {
+    foreach (getForensicCalls('All users', false) as $c) {
+        if ($c['doc_id'] === $docId || $c['case_id'] === $docId) return $c;
     }
-    return $map;
+    return null;
 }
 
-// Aliases for backward compatibility
-function getFirestoreAccessRequests() { return getAccessRequests(); }
-function updateFirestoreStatus($docId, $newStatus) { return updateAccessRequestStatus($docId, $newStatus); }
-function getFirestoreCallLogsWithHash() { return getForensicCalls('Default Case', true); }
-
-/**
- * Validates SHA-256 Hash retrieved from Firebase against local file
- */
-function verifyFirebaseFileHash(string $localFilePath, string $firebaseSHA256): bool {
-    if (!file_exists($localFilePath)) {
-        return false;
-    }
-    
-    $computedHash = hash_file('sha256', $localFilePath);
-    return hash_equals(strtolower($firebaseSHA256), strtolower($computedHash));
+/** Protects accept/reject buttons from being triggered by another website. */
+function csrfField(): string {
+    $_SESSION['csrf'] ??= bin2hex(random_bytes(16));
+    return '<input type="hidden" name="csrf" value="' . $_SESSION['csrf'] . '">';
 }
-?>
+
+function csrfValid(): bool {
+    return isset($_SESSION['csrf'], $_POST['csrf']) && hash_equals($_SESSION['csrf'], (string)$_POST['csrf']);
+}
+
+/** Handles the accept/reject buttons. Returns [message, type]. */
+function handleDecision(): array {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !isset($_POST['action'], $_POST['doc_id'])) return ['', 'success'];
+    if (!csrfValid()) return ['This form has expired. Please try again.', 'warning'];
+    $status = $_POST['action'] === 'accept' ? 'accepted' : 'rejected';
+    return updateAccessRequestStatus(trim($_POST['doc_id']), $status)
+        ? ['Request ' . $status . '.', 'success']
+        : ['Not saved. ' . ($GLOBALS['backend_error'] ?? ''), 'warning'];
+}
+
+/** Red box shown when the backend could not be read, so "no data" is never mistaken for "no calls". */
+function backendNotice(): string {
+    return empty($GLOBALS['backend_error']) ? '' :
+        '<div class="m-6 p-4 rounded-xl border bg-red-500/10 border-red-500/30 text-red-400">'
+        . htmlspecialchars($GLOBALS['backend_error']) . '</div>';
+}

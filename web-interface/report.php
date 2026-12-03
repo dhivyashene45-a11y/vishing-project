@@ -3,19 +3,15 @@
 $page_title = 'Forensic Summary Report - Vishing Shield';
 require_once 'config.php';
 
-if (file_exists('data/cases.php')) {
-    require_once 'data/cases.php';
-}
-
 checkInvestigatorAuth();
 
 $pending_notifications = $pending_notifications ?? [];
 
 // Fetch all accepted user emails for the user selector
 $acceptedEmails = function_exists('getAcceptedUserEmails') ? getAcceptedUserEmails() : [];
-$selectedEmail  = $_GET['user_email'] ?? (!empty($acceptedEmails) ? $acceptedEmails[0] : 'Default Case');
+$selectedEmail  = $_GET['user_email'] ?? (!empty($acceptedEmails) ? $acceptedEmails[0] : 'All users');
 
-$isAuthorized = ($selectedEmail === 'Default Case')
+$isAuthorized = ($selectedEmail === 'All users')
     ? !empty($acceptedEmails)
     : isCaseAuthorized($selectedEmail);
 
@@ -47,19 +43,18 @@ $normalPct    = $totalCalls > 0 ? round(($normalCount / $totalCalls) * 100, 1) :
 $threatRate   = $spoofPct;
 
 if ($spoofPct >= 25.0) {
-    $overallRisk = 'CRITICAL';
+    $overallRisk = 'HIGH';
     $riskColor   = 'text-red-400';
 } elseif ($spoofCount > 0) {
-    $overallRisk = 'HIGH';
+    $overallRisk = 'MEDIUM';
     $riskColor   = 'text-amber-400';
 } else {
     $overallRisk = 'LOW';
     $riskColor   = 'text-emerald-400';
 }
 
-// Generate deterministic batch SHA-256 report digest over all user call hashes
-$hashConcat   = implode('|', array_map(fn($c) => $c['audio_hash'] ?? '', $allUserCalls));
-$reportDigest = hash('sha256', $selectedEmail . '|' . $totalCalls . '|' . $hashConcat);
+// Fingerprint of the rows in this report, made now. It is not an evidence hash.
+$reportDigest = hash('sha256', json_encode($allUserCalls));
 $reportId     = 'RPT-' . strtoupper(substr(hash('sha256', $selectedEmail), 0, 8));
 $generatedAt  = date('Y-m-d H:i:s');
 
@@ -164,6 +159,7 @@ include 'templates/header.php';
                 </div>
             </header>
 
+            <?= backendNotice() ?>
             <div class="report-container p-6 space-y-5 max-w-6xl">
                 <!-- Authorized User Selector -->
                 <div class="bg-[#111625] rounded-xl border border-slate-800/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
@@ -210,7 +206,7 @@ include 'templates/header.php';
 
                         <div class="bg-[#111625] rounded-xl p-5 border border-rose-500/30 print-card">
                             <div class="flex items-center justify-between">
-                                <p class="text-xs text-rose-400 font-mono uppercase font-semibold">Spoofed / Spam</p>
+                                <p class="text-xs text-rose-400 font-mono uppercase font-semibold">Flagged calls</p>
                                 <span class="w-7 h-7 rounded-lg bg-rose-500/15 text-rose-400 flex items-center justify-center text-xs">
                                     <i class="fa-solid fa-triangle-exclamation"></i>
                                 </span>
@@ -221,7 +217,7 @@ include 'templates/header.php';
 
                         <div class="bg-[#111625] rounded-xl p-5 border border-emerald-500/30 print-card">
                             <div class="flex items-center justify-between">
-                                <p class="text-xs text-emerald-400 font-mono uppercase font-semibold">Normal (Redacted)</p>
+                                <p class="text-xs text-emerald-400 font-mono uppercase font-semibold">Not flagged (number hidden)</p>
                                 <span class="w-7 h-7 rounded-lg bg-emerald-500/15 text-emerald-400 flex items-center justify-center text-xs">
                                     <i class="fa-solid fa-user-lock"></i>
                                 </span>
@@ -300,7 +296,7 @@ include 'templates/header.php';
                             </div>
                             <div class="bg-[#0d111c]/80 border border-slate-800 rounded-lg p-3 flex items-center justify-between">
                                 <span class="text-slate-400"><i class="fa-solid fa-scale-balanced text-amber-400 mr-1.5"></i>Compliance Mode</span>
-                                <span class="text-amber-300 font-bold">PDPA / ACPO Safe</span>
+                                <span class="text-amber-300 font-bold">Numbers hidden</span>
                             </div>
                         </div>
                     </div>
@@ -373,22 +369,22 @@ include 'templates/header.php';
                                             <td class="py-3.5 px-5">
                                                 <?php if ($isSpoof): ?>
                                                     <span class="px-2.5 py-1 rounded-md font-mono font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30">
-                                                        <i class="fa-solid fa-circle-exclamation mr-1"></i>SPOOF / SPAM
+                                                        <i class="fa-solid fa-circle-exclamation mr-1"></i>SPOOF
                                                     </span>
                                                 <?php else: ?>
                                                     <span class="px-2.5 py-1 rounded-md font-mono font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                                                        <i class="fa-solid fa-check mr-1"></i>NORMAL
+                                                        <?= htmlspecialchars($call['verdict']) ?>
                                                     </span>
                                                 <?php endif; ?>
                                             </td>
                                             <td class="py-3.5 px-5 font-mono font-bold <?= $isSpoof ? 'text-rose-400' : 'text-emerald-400' ?>">
-                                                <?= htmlspecialchars((string)$call['risk']) ?>%
+                                                <?= showRisk($call['risk']) ?>
                                             </td>
                                             <td class="py-3.5 px-5 text-slate-400">
                                                 <?php if ($isSpoof): ?>
-                                                    <span class="text-rose-200"><?= htmlspecialchars($call['termination_reason'] ?? 'Flagged by Vishing Shield') ?></span>
+                                                    <span class="text-rose-200"><?= htmlspecialchars($call['reason'] ?: '—') ?></span>
                                                 <?php else: ?>
-                                                    <span class="italic text-slate-500">Authentic call — third-party details withheld for privacy</span>
+                                                    <span class="italic text-slate-500">Not flagged: number hidden for privacy</span>
                                                 <?php endif; ?>
                                             </td>
                                         </tr>
@@ -402,10 +398,10 @@ include 'templates/header.php';
                     <!-- Batch SHA-256 Integrity Digest -->
                     <div class="bg-[#111625] rounded-xl border border-emerald-500/25 p-5 print-card">
                         <h3 class="text-sm font-bold text-slate-100 mb-2 font-sans flex items-center gap-2">
-                            <i class="fa-solid fa-fingerprint text-emerald-400"></i>Consolidated Report SHA-256 Digest
+                            <i class="fa-solid fa-fingerprint text-emerald-400"></i>Report Fingerprint (SHA-256)
                         </h3>
                         <p class="text-[11px] text-slate-400 font-mono mb-3">
-                            Cryptographic integrity seal covering all <?= $totalCalls ?> call telemetry entries for <span class="text-cyan-300"><?= htmlspecialchars($selectedEmail) ?></span>:
+                            Fingerprint of this report, made when the page was opened. It covers <?= $totalCalls ?> call telemetry entries for <span class="text-cyan-300"><?= htmlspecialchars($selectedEmail) ?></span>:
                         </p>
                         <div class="bg-[#0d111c] rounded-lg p-3 border border-emerald-500/20">
                             <p class="text-xs font-mono text-emerald-400 break-all"><?= htmlspecialchars($reportDigest) ?></p>

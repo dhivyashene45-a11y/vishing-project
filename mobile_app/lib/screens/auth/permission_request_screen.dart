@@ -2,9 +2,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import '../../models/notification_options.dart';
+import '../../services/grant_service.dart';
 import '../../theme/app_theme.dart';
 import '../home_screen.dart'; // Adjust import path to match your HomeScreen file location
 
@@ -25,12 +24,14 @@ class _PermissionRequestScreenState extends State<PermissionRequestScreen> {
   bool _allowNotification = true;
 
   // Explicit Investigator Dashboard Access Toggle
-  bool _allowInvestigatorAccess = true;
+  bool _allowInvestigatorAccess = false;
+  bool _savedSharing = false;
 
   @override
   void initState() {
     super.initState();
     AppForegroundConfig.initTask();
+    _loadSharingChoice();
   }
 
   Future<void> _submitPermissionsAndProceed() async {
@@ -55,9 +56,9 @@ class _PermissionRequestScreenState extends State<PermissionRequestScreen> {
         }
       }
 
-      // 2. Submit Access Request to Firestore for Web Dashboard if selected
-      if (_allowInvestigatorAccess) {
-        await _sendAccessRequestToDashboard();
+      // 2. Save the sharing choice if the user changed it
+      if (_allowInvestigatorAccess != _savedSharing) {
+        await GrantService.setSharing(_allowInvestigatorAccess);
       }
 
       if (!mounted) return;
@@ -89,30 +90,19 @@ class _PermissionRequestScreenState extends State<PermissionRequestScreen> {
     }
   }
 
-  /// Writes an access request document to Firestore so it appears in the Web Dashboard
-  Future<void> _sendAccessRequestToDashboard() async {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
-
-    final String userEmail = user.email ?? 'unknown_user';
-    final String uid = user.uid;
-
-    // Use email as doc_id or auto-generated ID
-    final docRef =
-        FirebaseFirestore.instance.collection('access_requests').doc(uid);
-
-    await docRef.set({
-      'uid': uid,
-      'userEmail': userEmail,
-      'status': 'pending',
-      'requestedAt': FieldValue.serverTimestamp(),
-      'updatedAt': FieldValue.serverTimestamp(),
-      'permissionsRequested': {
-        'phone': _allowPhone,
-        'microphone': _allowMic,
-        'notifications': _allowNotification,
+  /// Shows the choice the user saved earlier. Off until they turn it on.
+  Future<void> _loadSharingChoice() async {
+    try {
+      final sharing = await GrantService.isSharing();
+      if (mounted) {
+        setState(() {
+          _allowInvestigatorAccess = sharing;
+          _savedSharing = sharing;
+        });
       }
-    }, SetOptions(merge: true));
+    } catch (_) {
+      // Keep it off; nothing is written unless the user changes it.
+    }
   }
 
   @override
@@ -164,7 +154,7 @@ class _PermissionRequestScreenState extends State<PermissionRequestScreen> {
               _buildCheckboxTile(
                 title: "Microphone Access",
                 subtitle:
-                    "Used during active calls for real-time AI spectral analysis and spoofing detection.",
+                    "Used during active calls. Short audio clips are sent to the analysis server to check for AI voices.",
                 value: _allowMic,
                 onChanged: (val) => setState(() => _allowMic = val ?? false),
                 icon: Icons.mic,
@@ -187,9 +177,9 @@ class _PermissionRequestScreenState extends State<PermissionRequestScreen> {
 
               // Checkbox Item 4: Web Dashboard Investigator Access
               _buildCheckboxTile(
-                title: "Share Telemetry with Investigator",
+                title: "Share My Call Logs with the Investigator",
                 subtitle:
-                    "Sends an access request to the SOC Web Dashboard allowing forensic analysis.",
+                    "Optional. The investigator can see your call logs and results. You can stop sharing at any time in Settings.",
                 value: _allowInvestigatorAccess,
                 onChanged: (val) =>
                     setState(() => _allowInvestigatorAccess = val ?? false),
@@ -219,8 +209,8 @@ class _PermissionRequestScreenState extends State<PermissionRequestScreen> {
                       )
                     : Text(
                         _allowInvestigatorAccess
-                            ? "Grant Access & Continue"
-                            : "Continue Without Investigator Access",
+                            ? "Share & Continue"
+                            : "Continue Without Sharing",
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 15,

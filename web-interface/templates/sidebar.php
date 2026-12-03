@@ -20,7 +20,7 @@ if (isset($pending_notifications) && is_array($pending_notifications)) {
             </div>
             <div>
                 <h1 class="font-bold text-base text-slate-100 font-sans">Vishing Shield</h1>
-                <p class="text-[10px] text-indigo-400 font-mono tracking-wider">SOC ENGINE v2.0</p>
+                <p class="text-[10px] text-indigo-400 font-mono tracking-wider">INVESTIGATOR</p>
             </div>
         </div>
     </div>
@@ -56,11 +56,11 @@ if (isset($pending_notifications) && is_array($pending_notifications)) {
             <span>Call Logs</span>
         </a>
 
-        <!-- Spectral Diagnostics -->
+        <!-- Call Analysis -->
         <a href="forensics.php"
            class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition <?= $current_page == 'forensics.php' ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'; ?>">
             <i class="fa-solid fa-wave-square w-5 text-center"></i>
-            <span>Spectral Diagnostics</span>
+            <span>Call Analysis</span>
         </a>
 
         <!-- Evidence Cards -->
@@ -70,11 +70,11 @@ if (isset($pending_notifications) && is_array($pending_notifications)) {
             <span>Evidence Cards</span>
         </a>
 
-        <!-- Live Hash Verify -->
+        <!-- Hash Check -->
         <a href="live_verify.php"
            class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition <?= $current_page == 'live_verify.php' ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'; ?>">
             <i class="fa-solid fa-microscope w-5 text-center"></i>
-            <span>Live Hash Verify</span>
+            <span>Hash Check</span>
         </a>
 
         <!-- Forensic Report -->
@@ -91,7 +91,6 @@ if (isset($pending_notifications) && is_array($pending_notifications)) {
                 <i class="fa-solid fa-microchip w-5 text-center"></i>
                 <span>Model Status</span>
             </div>
-            <span class="px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">Active</span>
         </a>
 
         <!-- Settings -->
@@ -111,7 +110,7 @@ if (isset($pending_notifications) && is_array($pending_notifications)) {
             </div>
             <div class="truncate flex-1 min-w-0">
                 <p class="text-xs font-semibold text-slate-200 truncate font-sans">Investigator</p>
-                <p class="text-[10px] text-slate-500 font-mono truncate">investigator@vishingforensics.org</p>
+                <p class="text-[10px] text-slate-500 font-mono truncate"><?= htmlspecialchars($_SESSION['investigator_email'] ?? '') ?></p>
             </div>
             <a href="logout.php" class="text-slate-500 hover:text-red-400 transition" title="Logout">
                 <i class="fa-solid fa-right-from-bracket text-xs"></i>

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
+import '../services/call_log_service.dart';
 import '../theme/app_theme.dart';
 import 'forensic_report_screen.dart';
 
@@ -12,6 +13,7 @@ class CallHistoryScreen extends StatefulWidget {
 }
 
 class _CallHistoryScreenState extends State<CallHistoryScreen> {
+  final _logs = CallLogService.ownLogs();
   String _filter = 'All';
   final List<String> _filters = ['All', 'High', 'Normal'];
 
@@ -56,11 +58,8 @@ class _CallHistoryScreenState extends State<CallHistoryScreen> {
             ),
           ),
           Expanded(
-            child: StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance
-                  .collection('call_logs')
-                  .orderBy('timestamp', descending: true)
-                  .snapshots(includeMetadataChanges: true),
+            child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: _logs,
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(child: CircularProgressIndicator());
@@ -75,11 +74,11 @@ class _CallHistoryScreenState extends State<CallHistoryScreen> {
                   );
                 }
 
-                final docs = snapshot.data!.docs;
+                final docs = CallLogService.newestFirst(snapshot.data!);
 
                 final filteredDocs = docs.where((doc) {
                   if (_filter == 'All') return true;
-                  final data = doc.data() as Map<String, dynamic>;
+                  final data = doc.data();
                   final status = (data['status'] ?? 'Normal').toString();
                   return status.toLowerCase() == _filter.toLowerCase();
                 }).toList();
@@ -98,8 +97,7 @@ class _CallHistoryScreenState extends State<CallHistoryScreen> {
                       const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                   itemCount: filteredDocs.length,
                   itemBuilder: (context, index) {
-                    final data =
-                        filteredDocs[index].data() as Map<String, dynamic>;
+                    final data = filteredDocs[index].data();
                     final String status = data['status'] ?? 'Normal';
                     final String number =
                         data['phone_number'] ?? 'Unknown Number';
