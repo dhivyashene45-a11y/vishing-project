@@ -2,6 +2,7 @@
 import base64
 import io
 import zlib
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import numpy as np
@@ -12,9 +13,12 @@ from starlette.websockets import WebSocketDisconnect
 
 import app.api.endpoints.investigator as investigator
 import app.api.endpoints.voip as voip
+import app.api.websocket.detection as detection
 import app.core.firebase as fb
 from app.models.wav2vec2_model import DEFAULT_ONNX, StreamingSession, get_shared_detector
+from app.models.wav2vec2_model import session_store
 from app.services.agora_token import build_voice_token
+from fake_firestore import FakeDb
 from main import app
 
 client = TestClient(app)
@@ -111,8 +115,19 @@ def test_voip_websocket_needs_sign_in(headers):
     assert e.value.code == 1008
 
 
+def test_voip_websocket_only_for_people_in_the_call(monkeypatch):
+    db = FakeDb(voip_calls={"c": {"callerUid": "bob", "calleeUid": "carol", "status": "accepted"},
+                            "r": {"callerUid": "alice", "calleeUid": "bob", "status": "ringing"}})
+    monkeypatch.setattr(detection, "get_db", lambda: db)
+    for call in ("c", "r", "missing"):
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect(f"/ws/detect/{call}?channel=voip", headers=AUTH):
+                pass
+
+
 @needs_model
-def test_voip_websocket_scores_and_survives_reconnect():
+def test_voip_websocket_scores_and_survives_reconnect(monkeypatch):
+    monkeypatch.setattr(detection, "is_in_active_call", lambda *_: True)
     pcm = (_audio(8) * 32767).astype("<i2").tobytes()
     url = "/ws/detect/s2?channel=voip&dtype=int16&sample_rate=16000"
     with client.websocket_connect(url, headers=AUTH) as ws:
@@ -175,3 +190,56 @@ def test_investigator_login(monkeypatch):
     assert login("inv@x.org", "right") == 200
     assert login("inv@x.org", "anything") == 401
     assert login("user@x.org", "right") == 401
+
+
+# ---------------------------------------------------------------- find a user, save a call
+def test_lookup(monkeypatch):
+    people = {"bob@x.org": SimpleNamespace(uid="bob", email="bob@x.org", email_verified=True, disabled=False),
+              "new@x.org": SimpleNamespace(uid="new", email="new@x.org", email_verified=False, disabled=False),
+              "alice@x.org": SimpleNamespace(uid="alice", email="alice@x.org", email_verified=True, disabled=False)}
+    monkeypatch.setattr(voip, "find_account", people.get)
+
+    def ask(email, headers=AUTH):
+        return client.post("/api/v1/voip/lookup", json={"email": email}, headers=headers)
+    assert ask("bob@x.org").json() == {"uid": "bob", "email": "bob@x.org"}
+    assert ask("bob@x.org", {}).status_code == 401
+    for email in ("new@x.org", "alice@x.org", "nobody@x.org"):
+        assert ask(email).status_code == 404
+
+
+@pytest.fixture
+def ended(monkeypatch):
+    db = FakeDb(call_logs={}, voip_calls={
+        "e1": {"callerUid": "alice", "calleeUid": "bob", "status": "ended", "simulated": True,
+               "acceptedAt": datetime.now(timezone.utc) - timedelta(seconds=65)},
+        "e2": {"callerUid": "alice", "calleeUid": "bob", "status": "declined"}})
+    monkeypatch.setattr(voip, "get_db", lambda: db)
+    monkeypatch.setattr(voip, "account_email", lambda uid: f"{uid}@x.org")
+    return db
+
+
+def finish(uid, call):
+    return client.post(f"/api/v1/voip/calls/{call}/finish", headers={"Authorization": f"Bearer good:{uid}"})
+
+
+def test_finish_saves_server_scores(ended):
+    session = SimpleNamespace(last_seen=0, summary=lambda: {
+        "updates": 3, "ever_alerted": True, "peak_risk_score": 0.9, "alert_wall_seconds": 8.1,
+        "risk_timeline": [{"t": 4.0, "risk": 0.9, "instant_risk": 0.9}]})
+    session_store.sessions["bob:e1"] = session
+    assert finish("bob", "e1").json()["status"] == "High"
+    log = ended.store["call_logs"]["voip_e1_bob"]
+    assert (log["channel"], log["peerUid"], log["confidenceScore"]) == ("voip", "alice", 0.9)
+    assert (log["alertTimeSeconds"], log["riskTimeline"]) == (8.1, [{"t": 4.0, "risk": 0.9}])
+    assert log["calibrationProfile"] == "voip" and log["simulated"] is True
+    assert log["duration"].startswith("01:0")
+    assert finish("bob", "e1").json()["status"] == "High"          # second time: same result
+    assert len(ended.store["call_logs"]) == 1
+
+
+def test_finish_without_analysis_and_for_outsiders(ended):
+    assert finish("alice", "e1").json()["status"] == "No speech"
+    assert finish("mallory", "e1").status_code == 403
+    assert finish("alice", "missing").status_code == 403
+    assert finish("alice", "e2").status_code == 409                 # never answered
+    assert client.post("/api/v1/voip/calls/e1/finish").status_code == 401

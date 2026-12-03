@@ -20,10 +20,18 @@ import logging
 import numpy as np
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from ...core.firebase import verify_bearer
+from ...core.firebase import get_db, verify_bearer
 from ...models.wav2vec2_model import CHANNELS, DEFAULT_CHANNEL, get_shared_detector, session_store
 
 router = APIRouter()
+
+
+def is_in_active_call(call_id: str, uid: str) -> bool:
+    doc = get_db().collection("voip_calls").document(call_id).get()
+    call = (doc.to_dict() or {}) if doc.exists else {}
+    return uid in (call.get("callerUid"), call.get("calleeUid")) and call.get("status") == "accepted"
+
+
 logger = logging.getLogger("vishing.ws")
 
 
@@ -47,6 +55,9 @@ async def ws_detect(websocket: WebSocket, session_id: str, sample_rate: int = 16
             user = await asyncio.to_thread(verify_bearer, websocket.headers.get("authorization"))
         except Exception:
             await websocket.close(code=1008, reason="Sign-in required")
+            return
+        if not await asyncio.to_thread(is_in_active_call, session_id, user["uid"]):
+            await websocket.close(code=1008, reason="You are not in this call")
             return
         key = f"{user['uid']}:{session_id}"       # nobody else can join this session
     await websocket.accept()

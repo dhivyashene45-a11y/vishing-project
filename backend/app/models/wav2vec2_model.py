@@ -201,6 +201,8 @@ class StreamingSession:
         # 0 = no volume check (the original speakerphone behaviour)
         self.min_rms = float(detector.profile(channel).get("min_rms", 0.0))
         self.alert_seconds: float | None = None
+        self.alert_wall_seconds: float | None = None
+        self.started = time.time()
         self.max_len = int(buffer_seconds * SR)
         self.min_len = int(min_seconds * SR)
         self.alpha = ema_alpha
@@ -245,6 +247,7 @@ class StreamingSession:
             new_alert = self.consecutive == self.alert_consecutive
             if new_alert and not self.alerted:
                 self.alert_seconds = round(self.total_seconds, 2)
+                self.alert_wall_seconds = round(time.time() - self.started, 2)
             self.alerted = self.alerted or new_alert
             self.updates += 1
             self.peak_risk = max(self.peak_risk, smoothed)
@@ -268,7 +271,8 @@ class StreamingSession:
     def summary(self) -> dict:
         return {"call_seconds": round(self.total_seconds, 2), "updates": self.updates,
                 "ever_alerted": self.alerted, "peak_risk_score": round(self.peak_risk, 4),
-                "alert_time_seconds": self.alert_seconds, "calibration_profile": self.channel,
+                "alert_time_seconds": self.alert_seconds,
+                "alert_wall_seconds": self.alert_wall_seconds, "calibration_profile": self.channel,
                 "model_version": MODEL_VERSION,
                 "risk_timeline": self.history[-300:]}
 

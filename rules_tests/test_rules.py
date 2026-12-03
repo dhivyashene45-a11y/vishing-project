@@ -191,6 +191,40 @@ def run():
     check("turn sharing off, unverified", M, write(M, "access_grants/mallory", grant("alice@x.org", False)), True)
     check("add extra field to grant", A, write(A, "access_grants/alice", grant("alice@x.org", True, status="accepted"), "update"), False)
 
+    # --- in-app calls
+    def call(cid, uid="alice", email="alice@x.org", to="bob", **more):
+        return {"callerUid": uid, "callerEmail": email, "calleeUid": to, "calleeEmail": "bob@x.org",
+                "channelId": cid, "status": "ringing", "simulated": False, "createdAt": NOW, **more}
+
+    def step(person, cid, status, stamp):
+        return write(person, f"voip_calls/{cid}", {"status": status, stamp: NOW}, "update")
+
+    check("call: start", A, write(A, "voip_calls/k1", call("k1")), True)
+    for p in PEOPLE:
+        check("call: read", p, get(p, "voip_calls/k1"), p in (A, B))
+        check("call: list all", p, list_all(p, "voip_calls"), False)
+        check("call: delete", p, delete(p, "voip_calls/k1"), False)
+    check("call: listen for calls to me", B, query(B, "voip_calls", "calleeUid", "bob"), True)
+    check("call: listen for someone else's calls", I, query(I, "voip_calls", "calleeUid", "bob"), False)
+    check("call: pretend to be alice", B, write(B, "voip_calls/k2", call("k2")), False)
+    check("call: fake caller email", B, write(B, "voip_calls/k3", call("k3", "bob", "alice@x.org", "alice")), False)
+    check("call: call yourself", A, write(A, "voip_calls/k4", call("k4", to="alice")), False)
+    check("call: start as already accepted", A, write(A, "voip_calls/k5", call("k5", status="accepted")), False)
+    check("call: wrong channel", A, write(A, "voip_calls/k6", call("k1")), False)
+    check("call: extra field", A, write(A, "voip_calls/k7", call("k7", verdict="ok")), False)
+    check("call: unverified email", M, write(M, "voip_calls/k8", call("k8", "mallory")), False)
+    check("call: caller answers own call", A, step(A, "k1", "accepted", "acceptedAt"), False)
+    check("call: outsider answers", I, step(I, "k1", "accepted", "acceptedAt"), False)
+    check("call: change simulated flag", A, write(A, "voip_calls/k1", {"simulated": True}, "update"), False)
+    check("call: callee answers", B, step(B, "k1", "accepted", "acceptedAt"), True)
+    check("call: answer twice", B, step(B, "k1", "accepted", "acceptedAt"), False)
+    check("call: decline after answering", B, step(B, "k1", "declined", "endedAt"), False)
+    check("call: outsider hangs up", I, step(I, "k1", "ended", "endedAt"), False)
+    check("call: caller hangs up", A, step(A, "k1", "ended", "endedAt"), True)
+    check("call: reopen ended call", B, step(B, "k1", "accepted", "acceptedAt"), False)
+    write(A, "voip_calls/k9", call("k9"))
+    check("call: callee declines", B, step(B, "k9", "declined", "endedAt"), True)
+
     # --- old or unknown collections
     for coll in ("system_state", "blocked_numbers", "intercepted_calls", "investigator_requests",
                  "access_requests", "reports", "anything_else"):

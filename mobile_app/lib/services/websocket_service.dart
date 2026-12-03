@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 /// Real-time streaming to ws://<server>/ws/detect/<sessionId>?sample_rate=16000&dtype=int16
@@ -9,6 +10,10 @@ class WebSocketService {
   WebSocketChannel? _channel;
   final String sessionId;
   final int sampleRate;
+
+  /// 'speaker' (SIM calls) or 'voip' (in-app calls; needs [token]).
+  final String channel;
+  final String? token;
   final StreamController<Map<String, dynamic>> _messageController =
       StreamController<Map<String, dynamic>>.broadcast();
   Timer? _reconnectTimer;
@@ -16,7 +21,8 @@ class WebSocketService {
   bool _isConnected = false;
   bool _closedByUser = false;
 
-  WebSocketService(this.sessionId, {this.sampleRate = 16000});
+  WebSocketService(this.sessionId,
+      {this.sampleRate = 16000, this.channel = 'speaker', this.token});
 
   Stream<Map<String, dynamic>> get messages => _messageController.stream;
   bool get isConnected => _isConnected;
@@ -25,8 +31,15 @@ class WebSocketService {
   void connect(String serverHost) {
     _closedByUser = false;
     try {
-      _channel = WebSocketChannel.connect(Uri.parse(
-          'ws://$serverHost/ws/detect/$sessionId?sample_rate=$sampleRate&dtype=int16'));
+      // 'host:port', 'http://host:port' and 'https://host' all work.
+      final base = serverHost.startsWith('http')
+          ? serverHost.replaceFirst('http', 'ws')
+          : 'ws://$serverHost';
+      _channel = IOWebSocketChannel.connect(
+        Uri.parse('$base/ws/detect/$sessionId'
+            '?sample_rate=$sampleRate&dtype=int16&channel=$channel'),
+        headers: {if (token != null) 'Authorization': 'Bearer $token'},
+      );
       _isConnected = true;
 
       _channel!.stream.listen(

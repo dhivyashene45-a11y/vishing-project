@@ -63,6 +63,43 @@ service cloud.firestore {
       }
     }
 
+    // In-app calls. Only the two people in the call can see or change it.
+    match /voip_calls/{callId} {
+      function caller() { return resource.data.callerUid == request.auth.uid; }
+      function callee() { return resource.data.calleeUid == request.auth.uid; }
+      function next() { return request.resource.data; }
+      function changed() { return next().diff(resource.data).affectedKeys(); }
+
+      allow read: if signedIn() && (caller() || callee());
+
+      allow create: if hasVerifiedEmail()
+        && next().keys().hasOnly(['callerUid', 'callerEmail', 'calleeUid',
+            'calleeEmail', 'channelId', 'status', 'simulated', 'createdAt'])
+        && next().callerUid == request.auth.uid
+        && next().callerEmail == request.auth.token.email
+        && next().calleeUid is string
+        && next().calleeUid != request.auth.uid
+        && next().calleeEmail is string
+        && next().channelId == callId
+        && next().status == 'ringing'
+        && next().simulated is bool
+        && next().createdAt == request.time;
+
+      allow update: if signedIn() && (
+        // answer
+        (callee() && resource.data.status == 'ringing' && next().status == 'accepted'
+          && changed().hasOnly(['status', 'acceptedAt']) && next().acceptedAt == request.time) ||
+        // decline
+        (callee() && resource.data.status == 'ringing' && next().status == 'declined'
+          && changed().hasOnly(['status', 'endedAt']) && next().endedAt == request.time) ||
+        // hang up
+        ((caller() || callee()) && resource.data.status in ['ringing', 'accepted']
+          && next().status == 'ended'
+          && changed().hasOnly(['status', 'endedAt']) && next().endedAt == request.time));
+
+      allow delete: if false;
+    }
+
     // Your own choice to share logs with the investigator.
     // Turning sharing on needs a verified email. Turning it off always works.
     match /access_grants/{userId} {

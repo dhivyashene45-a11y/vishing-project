@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/grant_service.dart';
+import '../services/voip/voip_settings.dart';
 import '../theme/app_theme.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -38,6 +39,11 @@ class SettingsScreen extends StatelessWidget {
           _buildSection(
             title: 'Sharing',
             children: const [_SharingSwitch()],
+          ),
+          const SizedBox(height: 16),
+          _buildSection(
+            title: 'In-app calls',
+            children: const [_VoiceCheckSwitch()],
           ),
           const SizedBox(height: 16),
           _buildSection(
@@ -205,6 +211,41 @@ class _SharingSwitchState extends State<_SharingSwitch> {
           style: AppTheme.bodySmall),
       value: _sharing ?? false,
       onChanged: _sharing == null ? null : _change,
+    );
+  }
+}
+
+/// Turns the AI-voice check for in-app calls on or off.
+class _VoiceCheckSwitch extends StatefulWidget {
+  const _VoiceCheckSwitch();
+
+  @override
+  State<_VoiceCheckSwitch> createState() => _VoiceCheckSwitchState();
+}
+
+class _VoiceCheckSwitchState extends State<_VoiceCheckSwitch> {
+  bool _on = false;
+
+  @override
+  void initState() {
+    super.initState();
+    VoipSettings.detectionEnabled().then((v) {
+      if (mounted) setState(() => _on = v ?? false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile(
+      title: const Text('Check in-app calls for AI voices',
+          style: TextStyle(color: AppTheme.textPrimary)),
+      subtitle: const Text('Used from the next call',
+          style: AppTheme.bodySmall),
+      value: _on,
+      onChanged: (v) async {
+        await VoipSettings.setDetectionEnabled(v);
+        if (mounted) setState(() => _on = v);
+      },
     );
   }
 }

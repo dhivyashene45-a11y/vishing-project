@@ -32,7 +32,7 @@ include 'templates/header.php';
                             <td><?= htmlspecialchars($c['userEmail']) ?></td>
                             <td><?= htmlspecialchars($c['timestamp']) ?></td>
                             <td><?= htmlspecialchars($c['is_spoofed'] ? $c['phone'] : maskNumber($c['phone'])) ?></td>
-                            <td><?= htmlspecialchars($c['channel']) ?></td>
+                            <td><?= htmlspecialchars($c['channel'] . ($c['simulated'] ? ' (test)' : '')) ?></td>
                             <td><?= showRisk($c['risk']) ?></td>
                             <td class="<?= verdictClass($c['verdict']) ?>"><?= htmlspecialchars($c['verdict']) ?></td>
                             <td><a class="text-indigo-400" href="forensics.php?id=<?= urlencode($c['doc_id']) ?>">Details</a></td>

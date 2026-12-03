@@ -25,10 +25,6 @@ subprojects {
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 
-    if (project.name != "app") {
-        project.evaluationDependsOn(":app")
-    }
-
     afterEvaluate {
         val proj = this
         if (proj.extensions.findByName("android") != null) {
@@ -45,6 +41,14 @@ subprojects {
                 }
             }
         }
+    }
+}
+
+// Separate on purpose: every project must have its settings above before any
+// project is evaluated (some plugin names sort before "app").
+subprojects {
+    if (project.name != "app") {
+        project.evaluationDependsOn(":app")
     }
 }
 

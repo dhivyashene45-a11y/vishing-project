@@ -1,10 +1,16 @@
+import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../services/vishing_task_handler.dart';
+import '../services/voip/voip_call.dart';
 import '../theme/app_theme.dart';
 import 'forensic_report_screen.dart'; // Reports tab
 import 'settings_screen.dart'; // Settings tab
+import 'voip/in_call_screen.dart';
+import 'voip/voip_consent.dart';
+import 'voip/voip_home_screen.dart';
 import 'call_history.dart'; // Import your real live CallHistoryScreen
 
 class ContactSyncService {
@@ -26,6 +32,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   final List<Widget> _screens = [
     const ShieldTabScreen(),
+    const VoipHomeScreen(),
     const CallHistoryScreen(), // Uses the real Firestore-backed history screen
     const ForensicReportScreen(),
     const SettingsScreen(),
@@ -35,6 +42,32 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _initializeProtectionAndSync();
+    _incoming = VoipCall.incomingCalls().listen(_onIncoming,
+        onError: (e) => debugPrint('[VS] incoming calls: $e'));
+  }
+
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _incoming;
+  final Set<String> _seenCalls = {};
+
+  /// Shows the incoming call screen. Works while the app is open.
+  void _onIncoming(QuerySnapshot<Map<String, dynamic>> snapshot) {
+    for (final doc in snapshot.docs) {
+      final created = doc.data()['createdAt'];
+      if (created is! Timestamp || !_seenCalls.add(doc.id)) continue;
+      final age = DateTime.now().difference(created.toDate()).inSeconds;
+      if (age > 60 || VoipCall.active != null) continue; // old, or busy
+      final call = VoipCall.incoming(
+          doc.id, (doc.data()['callerEmail'] ?? 'Unknown').toString());
+      Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => InCallScreen(call: call)));
+      break;
+    }
+  }
+
+  @override
+  void dispose() {
+    _incoming?.cancel();
+    super.dispose();
   }
 
   Future<void> _initializeProtectionAndSync() async {
@@ -47,6 +80,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
     // Sync contacts to native cache so that background call screening works seamlessly
     await ContactSyncService.syncContactsToNative();
+
+    // Ask before the first in-app call can arrive.
+    if (mounted) await askVoipConsent(context);
   }
 
   @override
@@ -69,6 +105,10 @@ class _HomeScreenState extends State<HomeScreen> {
           BottomNavigationBarItem(
             icon: Icon(Icons.shield_outlined),
             label: 'Shield',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.call),
+            label: 'Call',
           ),
           BottomNavigationBarItem(
             icon: Icon(Icons.history),

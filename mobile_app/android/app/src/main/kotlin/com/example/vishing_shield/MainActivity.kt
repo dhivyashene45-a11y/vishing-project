@@ -6,12 +6,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.CallLog
 import android.provider.ContactsContract
 import android.telecom.TelecomManager
+import android.view.WindowManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
@@ -25,6 +29,46 @@ class MainActivity : FlutterActivity() {
     private var blockedChannel: MethodChannel? = null
     private var notificationPayload: String? = null
     private var pendingBlockedNumber: String? = null
+    private var ringtone: Ringtone? = null
+    private var proximityLock: PowerManager.WakeLock? = null
+
+    /** In-app calls: keep the app awake, and turn the screen off near the ear. */
+    private fun setCallMode(on: Boolean) {
+        if (on) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (proximityLock == null &&
+                power.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)
+            ) {
+                proximityLock = power.newWakeLock(
+                    PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "vishing_shield:call"
+                ).apply { acquire(2 * 60 * 60 * 1000L) }
+            }
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            proximityLock?.let { if (it.isHeld) it.release() }
+            proximityLock = null
+        }
+    }
+
+    private fun setRinging(on: Boolean) {
+        ringtone?.stop()
+        ringtone = null
+        if (on) {
+            ringtone = RingtoneManager.getRingtone(
+                this, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            )?.apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) isLooping = true
+                play()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        setRinging(false)
+        setCallMode(false)
+        super.onDestroy()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -155,6 +199,14 @@ class MainActivity : FlutterActivity() {
                         "caller_verification_status" to verificationStatus
                     )
                 )
+            }
+            "setCallMode" -> {
+                setCallMode((arguments as? Map<*, *>)?.get("on") == true)
+                result.success(null)
+            }
+            "setRinging" -> {
+                setRinging((arguments as? Map<*, *>)?.get("on") == true)
+                result.success(null)
             }
             "setSpeakerphoneOn" -> {
                 val enable = (arguments as? Map<*, *>)?.get("enable") as? Boolean ?: false

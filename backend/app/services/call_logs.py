@@ -62,4 +62,6 @@ def to_row(log: dict) -> dict:
         "model_version": log.get("modelVersion"),
         "calibration_profile": log.get("calibrationProfile"),
         "channel": log.get("channel") or "cellular",
+        "simulated": bool(log.get("simulated", False)),
+        "alert_seconds": log.get("alertTimeSeconds"),
     }
