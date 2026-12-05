@@ -22,8 +22,9 @@ class _EvalScreenState extends State<EvalScreen> {
   String _group = 'dev';
   bool _consent = false;
   bool _busy = false;
-  List<String> _files = [];
-  String? _file;
+  List<VoipSample> _clips = [];
+  VoipSample? _clip;
+  Set<String> _used = {};
   Map<String, dynamic>? _progress;
   String _message = '';
 
@@ -35,15 +36,13 @@ class _EvalScreenState extends State<EvalScreen> {
 
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
-    // Own files only: files inside the app are dataset clips.
-    final files = (await VoipSamples.list())
-        .where((f) => !f.startsWith('assets/'))
-        .toList();
+    // Clips from the playlist only: files inside the app are dataset clips.
+    final clips =
+        (await VoipSamples.list()).where((c) => c.group.isNotEmpty).toList();
     if (!mounted) return;
     setState(() {
       _email.text = prefs.getString('eval_email') ?? '';
-      _files = files;
-      _file = files.isEmpty ? null : files.first;
+      _clips = clips;
     });
     await _refresh();
   }
@@ -51,7 +50,12 @@ class _EvalScreenState extends State<EvalScreen> {
   Future<void> _refresh() async {
     try {
       final p = await VoipApi.evalProgress();
-      if (mounted) setState(() => _progress = p);
+      if (mounted) {
+        setState(() {
+          _progress = p;
+          _used = {...(p['used'] as List? ?? const []).cast<String>()};
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => _message = _clean(e));
     }
@@ -61,10 +65,12 @@ class _EvalScreenState extends State<EvalScreen> {
 
   String? get _missing {
     if (_email.text.trim().isEmpty) return 'Enter the email of phone B.';
-    if (_source.text.trim().isEmpty) {
-      return _ai ? 'Enter the AI tool name.' : 'Enter the speaker ID.';
+    if (!_ai && _source.text.trim().isEmpty) return 'Enter the speaker ID.';
+    if (_ai && _clip == null) {
+      return _clips.isEmpty
+          ? 'Copy the clips first: python ai_clips.py push'
+          : 'Choose a clip.';
     }
-    if (_ai && _file == null) return 'Copy your AI files to the phone first.';
     if (!_consent) return 'Tick the permission box.';
     return null;
   }
@@ -85,16 +91,16 @@ class _EvalScreenState extends State<EvalScreen> {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('eval_email', _email.text.trim());
       final user = await VoipApi.lookup(_email.text.trim());
-      final sample = _ai ? _file : null;
+      final sample = _ai ? _clip : null;
       final call = await VoipCall.start(
         user['uid'] as String,
         user['email'] as String,
-        sampleName: sample,
+        sampleName: sample?.path,
         beforeRinging: (id) => VoipApi.evalLabel({
           'callId': id,
           'label': _ai ? 'ai' : 'real',
-          'sourceId': _source.text.trim(),
-          'fileName': sample?.split('/').last ?? '',
+          'sourceId': sample?.tool ?? _source.text.trim(),
+          'fileName': sample?.name ?? '',
           'group': _group,
           'consent': _consent,
         }),
@@ -115,6 +121,13 @@ class _EvalScreenState extends State<EvalScreen> {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  /// Clips of the chosen group, not yet used first.
+  List<VoipSample> get _groupClips => _clips
+      .where((c) => c.group == _group)
+      .toList()
+    ..sort((a, b) =>
+        (_used.contains(a.name) ? 1 : 0) - (_used.contains(b.name) ? 1 : 0));
 
   @override
   void dispose() {
@@ -188,6 +201,7 @@ class _EvalScreenState extends State<EvalScreen> {
           onSelectionChanged: (v) => setState(() {
             _ai = v.first;
             _source.clear();
+            _clip = null;
             _consent = false;
           }),
         ),
@@ -198,25 +212,40 @@ class _EvalScreenState extends State<EvalScreen> {
             ButtonSegment(value: 'test', label: Text('Test')),
           ],
           selected: {_group},
-          onSelectionChanged: (v) => setState(() => _group = v.first),
+          onSelectionChanged: (v) => setState(() {
+            _group = v.first;
+            _clip = null;
+          }),
         ),
         const SizedBox(height: 12),
-        TextField(
-            controller: _source,
-            style: white,
-            decoration: box(
-                _ai ? 'AI tool name' : 'Speaker ID, e.g. S01 (not a name)')),
+        if (!_ai)
+          TextField(
+              controller: _source,
+              style: white,
+              decoration: box('Speaker ID, e.g. S01 (not a name)')),
         if (_ai)
-          DropdownButton<String>(
+          DropdownButton<VoipSample>(
             isExpanded: true,
-            value: _file,
-            hint: const Text('No files found', style: white),
+            value: _clip,
+            hint: Text(
+                _groupClips.isEmpty
+                    ? 'No $_group clips on this phone'
+                    : 'Choose a $_group clip',
+                style: white),
             items: [
-              for (final f in _files)
-                DropdownMenuItem(value: f, child: Text(f.split('/').last)),
+              for (final c in _groupClips)
+                DropdownMenuItem(
+                  value: c,
+                  child: Text(
+                      '${_used.contains(c.name) ? '[done] ' : ''}${c.title}',
+                      overflow: TextOverflow.ellipsis),
+                ),
             ],
-            onChanged: (v) => setState(() => _file = v),
+            onChanged: (v) => setState(() => _clip = v),
           ),
+        if (_ai && _clip != null)
+          Text('Tool: ${_clip!.tool}. The tool and group come from the clip list.',
+              style: AppTheme.bodySmall),
         CheckboxListTile(
           value: _consent,
           onChanged: (v) => setState(() => _consent = v ?? false),

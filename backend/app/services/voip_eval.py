@@ -16,15 +16,29 @@ import soundfile as sf
 from ..core.timeutil import utc_iso, utc_now
 
 ROOT = Path(__file__).resolve().parent.parent.parent / "data" / "voip_eval"
+CLIPS = Path(__file__).resolve().parent.parent.parent / "data" / "ai_clips" / "manifest.csv"
 MIN_SECONDS = 30
 TARGET = 20
-COLUMNS = ["call_id", "label", "source_id", "file_name", "group", "valid", "problem", "audio_seconds",
+COLUMNS = ["call_id", "label", "source_id", "tool", "voice", "scenario", "language", "file_name", "clip_seconds",
+           "group", "valid", "problem", "audio_seconds",
            "status", "alert_time_seconds", "peak_risk", "audio_path", "time_utc"]
 _lock = threading.Lock()
 
 
 def allowed_callers() -> set:
     return {u.strip() for u in os.environ.get("EVAL_CALLER_UIDS", "").split(",") if u.strip()}
+
+
+def clip(file_name: str) -> dict | None:
+    """The clip's line in data/ai_clips/manifest.csv, found by file name."""
+    try:
+        with open(CLIPS, newline="", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                if Path(row["file"].replace("\\", "/")).name == file_name:
+                    return row
+    except OSError:
+        pass
+    return None
 
 
 def _label_path(call_id: str) -> Path:
@@ -55,6 +69,15 @@ def save_label(call_id: str, uid: str, label: dict) -> str | None:
     with _lock:
         if _label_path(call_id).exists():
             return "This call already has a label."
+        if label["label"] == "ai":
+            info = clip(label["file_name"])
+            if info is None:
+                return "This file is not in data/ai_clips/manifest.csv. Add it with ai_clips.py first."
+            if info["group"] != label["group"]:
+                return f"This clip belongs to the {info['group']} group."
+            # The tool comes from the clip list, so it is always spelled the same way.
+            label = {**label, "source_id": info["tool"], "tool": info["tool"], "voice": info["voice"],
+                     "scenario": info["scenario"], "language": info["language"], "clip_seconds": info["seconds"]}
         source = label["source_id"].strip().lower()
         for old in _all_labels():
             same = old["label"] == label["label"] and old["source_id"] == source
@@ -103,6 +126,7 @@ def save_result(call_id: str, call: dict, uid: str, session, result: dict, statu
                 w.writeheader()
             w.writerow({
                 "call_id": call_id, "label": label["label"], "source_id": label["source_id"],
+                **{k: label.get(k, "") for k in ("tool", "voice", "scenario", "language", "clip_seconds")},
                 "file_name": label["file_name"], "group": label["group"], "valid": "no" if problem else "yes",
                 "problem": problem, "audio_seconds": round(seconds, 1), "status": status,
                 "alert_time_seconds": result.get("alert_wall_seconds") or "",
@@ -115,4 +139,6 @@ def progress() -> dict:
     return {"target": TARGET,
             "counts": {f"{g}_{k}": sum(r["group"] == g and r["label"] == k for r in good)
                        for g in ("dev", "test") for k in ("real", "ai")},
-            "last": None if last is None else {k: last[k] for k in ("label", "source_id", "group", "valid", "problem", "audio_seconds")}}
+            "last": None if last is None else {k: last.get(k, "") for k in (
+                "label", "source_id", "group", "valid", "problem", "audio_seconds")},
+            "used": sorted({r["file_name"] for r in good if r["file_name"]})}

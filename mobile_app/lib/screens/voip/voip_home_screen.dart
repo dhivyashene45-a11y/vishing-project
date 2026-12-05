@@ -21,8 +21,8 @@ class _VoipHomeScreenState extends State<VoipHomeScreen> {
   static const _recentKey = 'voip_recent_emails';
   final _email = TextEditingController();
   List<String> _recent = [];
-  List<String> _samples = [];
-  String? _sample;
+  List<VoipSample> _samples = [];
+  VoipSample? _sample;
   bool _testMode = false;
   bool _busy = false;
 
@@ -34,7 +34,7 @@ class _VoipHomeScreenState extends State<VoipHomeScreen> {
 
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
-    final samples = kDebugMode ? await VoipSamples.list() : <String>[];
+    final samples = kDebugMode ? await VoipSamples.list() : <VoipSample>[];
     if (!mounted) return;
     setState(() {
       _recent = prefs.getStringList(_recentKey) ?? [];
@@ -52,7 +52,7 @@ class _VoipHomeScreenState extends State<VoipHomeScreen> {
       final user = await VoipApi.lookup(email.trim());
       final call = await VoipCall.start(
           user['uid'] as String, user['email'] as String,
-          sampleName: _testMode ? _sample : null);
+          sampleName: _testMode ? _sample?.path : null);
       final recent =
           [call.peerEmail, ..._recent.where((e) => e != call.peerEmail)]
               .take(10)
@@ -135,12 +135,14 @@ class _VoipHomeScreenState extends State<VoipHomeScreen> {
                 : (v) => setState(() => _testMode = v),
           ),
           if (_testMode)
-            DropdownButton<String>(
+            DropdownButton<VoipSample>(
               isExpanded: true,
               value: _sample,
               items: [
                 for (final s in _samples)
-                  DropdownMenuItem(value: s, child: Text(s.split('/').last)),
+                  DropdownMenuItem(
+                      value: s,
+                      child: Text(s.title, overflow: TextOverflow.ellipsis)),
               ],
               onChanged: (v) => setState(() => _sample = v),
             ),

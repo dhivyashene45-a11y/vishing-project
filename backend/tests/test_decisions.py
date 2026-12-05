@@ -55,6 +55,11 @@ def test_only_high_is_ai(status, verdict):
 @pytest.fixture
 def world(monkeypatch, tmp_path):
     monkeypatch.setattr(ev, "ROOT", tmp_path)
+    clips = tmp_path / "clips.csv"
+    clips.write_text("file,label,tool,voice,scenario,language,group,seconds\n"
+                     "D:\\x\\gtts\\a.wav,ai,gTTS,en-AU,bank,en,dev,41.6\n"
+                     "D:\\x\\edge\\b.wav,ai,edge-tts,ms-MY,tax,ms,test,36.2\n", encoding="utf-8")
+    monkeypatch.setattr(ev, "CLIPS", clips)
     monkeypatch.setattr(fb, "decode_token", lambda t: {"uid": t[5:]})
     monkeypatch.setenv("EVAL_CALLER_UIDS", "alice")
     db = FakeDb(call_logs={}, voip_calls={
@@ -85,8 +90,19 @@ def test_label_rules(world):
     assert label("real1").status_code == 200
     assert label("real1").status_code == 409                         # cannot be changed
     assert label("real2", sourceId="s01", group="test").status_code == 409     # same person, other group
-    assert label("ai1", label="ai", sourceId="ToolX", fileName="a.wav").status_code == 200
-    assert label("real3", label="ai", sourceId="ToolY", fileName="a.wav", group="test").status_code == 409
+    assert label("ai1", label="ai", sourceId="typed", fileName="nope.wav").status_code == 409   # not in the list
+    assert label("ai1", label="ai", sourceId="typed", fileName="b.wav").status_code == 409    # b.wav is test
+    assert label("ai1", label="ai", sourceId="typed", fileName="a.wav").status_code == 200
+    assert ev.read_label("ai1")["source_id"] == "gtts"              # tool name from the clip list
+
+
+def test_ai_result_has_tool_columns(world):
+    label("ai1", label="ai", sourceId="typed", fileName="a.wav")
+    finish("ai1", 31)
+    row = ev.rows()[0]
+    assert (row["tool"], row["voice"], row["scenario"], row["language"], row["clip_seconds"], row["group"]) == (
+        "gTTS", "en-AU", "bank", "en", "41.6", "dev")
+    assert row["valid"] == "yes"
 
 
 def test_audio_is_kept_only_for_labelled_calls_and_only_the_callers_voice(world):
