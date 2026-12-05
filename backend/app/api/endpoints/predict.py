@@ -10,8 +10,10 @@ router = APIRouter()
 
 
 @router.post("/predict")
-async def predict_audio(file: UploadFile = File(...), include_windows: bool = False):
-    """Predict whether uploaded audio is a synthetic (spoofed) or human voice."""
+async def predict_audio(file: UploadFile = File(...), include_windows: bool = False,
+                        channel: str = "speaker"):
+    """Score an audio file. channel=voip uses the VoIP profile (speech gate); raw_log_odds and
+    window_scores show the model output before calibration."""
     tmp_path = None
     try:
         try:
@@ -28,7 +30,7 @@ async def predict_audio(file: UploadFile = File(...), include_windows: bool = Fa
             tmp_path = tmp.name
 
         try:
-            result = det.predict(tmp_path)
+            result = det.predict(tmp_path, channel)
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Invalid audio file: {e}")
 

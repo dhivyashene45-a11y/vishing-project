@@ -31,12 +31,25 @@ class AlwaysAi:
         return {}
 
     def analyze(self, *_a):
-        return {"risk_score": 0.999, "sufficient_audio": True, "window_scores": []}
+        return {"risk_score": 0.999, "sufficient_audio": True, "window_scores": [], "num_windows": 2,
+                "raw_log_odds": 7.0}
 
 
-@pytest.mark.parametrize("channel,alerts", [("speaker", False), ("voip", True)])
-def test_speaker_never_alerts(channel, alerts):
-    s = StreamingSession(AlwaysAi(), channel=channel)
+class AlwaysAiEnabled(AlwaysAi):
+    def profile(self, _channel):
+        return {"verdict_enabled": True}
+
+
+class AlwaysAiNotCalibrated(AlwaysAi):
+    def profile(self, _channel):
+        return {"verdict_enabled": False}
+
+
+@pytest.mark.parametrize("channel,det,alerts", [("speaker", AlwaysAiEnabled(), False),
+                                                ("voip", AlwaysAiEnabled(), True),
+                                                ("voip", AlwaysAiNotCalibrated(), False)])
+def test_alerts_only_when_calibrated(channel, det, alerts):
+    s = StreamingSession(det, channel=channel)
     out = [s.add_chunk(np.ones(2 * 16000, dtype=np.float32) * 0.1) for _ in range(8)]
     assert any(r.get("alert") for r in out) is alerts
     assert any(r.get("is_vishing") for r in out) is alerts
@@ -137,3 +150,35 @@ def test_silent_call_is_caught(world):
     label("real1")
     finish("real1", 31, loud=0.0)
     assert ev.rows()[0]["problem"] == "almost silent"
+
+
+# ---------------------------------------------------------------- speech gate
+def test_quiet_windows_are_not_scored():
+    from app.models.wav2vec2_model import get_shared_detector
+    det = get_shared_detector()
+    rng = np.random.default_rng(0)
+    hiss = (rng.standard_normal(6 * 16000) * 0.0004).astype(np.float32)      # like the log: rms 0.0004
+    r = det.analyze(hiss, 16000, "voip")
+    assert r["num_windows"] == 0 and r["quiet_windows"] > 0 and r["is_spoof"] is False
+    assert r["sufficient_audio"] is False
+    s = StreamingSession(det, channel="voip")
+    speech = (np.sin(np.arange(6 * 16000) * 0.06) * 0.1).astype(np.float32)
+    s.add_chunk(speech[:4 * 16000])
+    # speech still in the 6 s buffer, but the newest 2 s are silent: not scored
+    assert s.add_chunk(hiss[:2 * 16000])["status"] == "SILENT"
+    assert s.quiet_updates >= 1
+
+
+def test_voip_profile_has_no_verdict_yet():
+    from app.models.wav2vec2_model import get_shared_detector
+    prof = get_shared_detector().profile("voip")
+    assert prof["verdict_enabled"] is False and prof["min_window_rms"] > 0
+
+
+def test_raw_values_are_reported():
+    from app.models.wav2vec2_model import get_shared_detector
+    t = np.arange(5 * 16000) / 16000
+    r = get_shared_detector().analyze((0.1 * np.sin(2 * np.pi * 180 * t)).astype(np.float32), 16000, "voip")
+    assert isinstance(r["raw_log_odds"], float)
+    w = r["window_scores"][0]
+    assert {"spoof_probability", "log_odds", "rms"} <= set(w)

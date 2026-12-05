@@ -16,5 +16,8 @@
   "calibrated_on": "D:\\BACHELOR\\vishing-project\\backend\\data\\splits_v3\\dev.csv",
   "profile": "voip",
   "source": "models/spoof_w2v2_v3/onnx/calibration.backup.json (dataset-calibrated; not yet tested on VoIP audio)",
-  "min_rms": 0.003
+  "min_rms": 0.002,
+  "min_window_rms": 0.002,
+  "verdict_enabled": false,
+  "note": "Not calibrated on real VoIP audio yet: no AI verdict or alert, scores are only logged. Windows and updates quieter than RMS 0.002 (about -54 dBFS) are not scored."
 }

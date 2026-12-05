@@ -58,6 +58,10 @@ class _InCallScreenState extends State<InCallScreen> {
       DetectionState.analysing => ('Analysing...', Colors.grey),
       DetectionState.silent => ('Waiting for speech', Colors.grey),
       DetectionState.lost => ('Voice check lost connection', Colors.grey),
+      DetectionState.live when !d.verdictEnabled => (
+          'Uncertain / not calibrated (score $percent, logged only)',
+          Colors.grey
+        ),
       DetectionState.live => d.risk >= 0.5
           ? ('AI-voice risk: $percent', AppTheme.highRisk)
           : d.risk >= 0.35

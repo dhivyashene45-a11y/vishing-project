@@ -155,8 +155,9 @@ class VoiceSpoofDetector:
         return out
 
     def analyze(self, waveform: np.ndarray, sample_rate: int, channel: str = DEFAULT_CHANNEL) -> dict:
-        threshold = float(self.profile(channel)["threshold"])
-        out = self._compat(self.core.analyze_array(waveform, sample_rate, threshold))
+        prof = self.profile(channel)
+        out = self._compat(self.core.analyze_array(waveform, sample_rate, float(prof["threshold"]),
+                                                   float(prof.get("min_window_rms", 0.0))))
         out["calibration_profile"] = channel
         return out
 
@@ -201,7 +202,9 @@ class StreamingSession:
                  channel: str = DEFAULT_CHANNEL):
         self.det = detector
         self.channel = channel
-        self.can_alert = channel not in NO_VERDICT_CHANNELS
+        self.can_alert = (channel not in NO_VERDICT_CHANNELS
+                          and detector.profile(channel).get("verdict_enabled", True))
+        self.quiet_updates = 0
         self.audio: list | None = None          # set to [] to keep the call audio (evaluation calls)
         self.audio_samples = 0
         # 0 = no volume check (the original speakerphone behaviour)
@@ -239,8 +242,10 @@ class StreamingSession:
                 return {"status": "BUFFERING", "buffered_seconds": round(len(self.buf) / SR, 2),
                         "call_seconds": round(self.total_seconds, 2)}
 
-            rms = float(np.sqrt(np.mean(self.buf ** 2)))
+            # Gate on the NEWEST audio (last 2 s): old speech in the buffer must not let silence be scored.
+            rms = float(np.sqrt(np.mean(self.buf[-2 * SR:] ** 2)))
             if rms < self.min_rms:
+                self.quiet_updates += 1
                 # Silence is not evidence either way: do not score it.
                 self.consecutive = 0
                 return {"status": "SILENT", "rms": round(rms, 5),
@@ -248,6 +253,11 @@ class StreamingSession:
                         "calibration_profile": self.channel}
 
             res = self.det.analyze(self.buf, SR, self.channel)
+            if res["num_windows"] == 0:                   # every window was too quiet
+                self.quiet_updates += 1
+                self.consecutive = 0
+                return {"status": "SILENT", "rms": round(rms, 5), "call_seconds": round(self.total_seconds, 2),
+                        "calibration_profile": self.channel}
             margin = _logit(res["risk_score"])
             self.ema = margin if self.ema is None else self.alpha * margin + (1 - self.alpha) * self.ema
             smoothed = _sigmoid(self.ema)
@@ -261,7 +271,7 @@ class StreamingSession:
             self.updates += 1
             self.peak_risk = max(self.peak_risk, smoothed)
             self.history.append({"t": round(self.total_seconds, 2), "risk": round(smoothed, 4),
-                                 "instant_risk": res["risk_score"]})
+                                 "instant_risk": res["risk_score"], "raw_log_odds": res["raw_log_odds"]})
             res.update({
                 "status": "SCORED",
                 "smoothed_risk_score": round(smoothed, 4),
@@ -272,9 +282,9 @@ class StreamingSession:
                 "call_seconds": round(self.total_seconds, 2),
                 "updates": self.updates,
                 "rms": round(rms, 5),
+                "window_scores": res["window_scores"],
                 "peak_risk_score": round(self.peak_risk, 4),
             })
-            res.pop("window_scores", None)
             return res
 
     def summary(self) -> dict:
@@ -283,6 +293,7 @@ class StreamingSession:
                 "alert_time_seconds": self.alert_seconds,
                 "alert_wall_seconds": self.alert_wall_seconds, "calibration_profile": self.channel,
                 "model_version": MODEL_VERSION,
+                "verdict_enabled": self.can_alert, "quiet_updates": self.quiet_updates,
                 "risk_timeline": self.history[-300:]}
 
 

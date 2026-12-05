@@ -103,7 +103,8 @@ def finish_call(call_id: str, user: dict = Depends(current_user)):
     result = session_store.close(f"{uid}:{call_id}") or {}
     updates = result.get("updates", 0)
     alerted = result.get("ever_alerted", False)
-    status = "High" if alerted else "Normal" if updates else "No speech"
+    verdict = result.get("verdict_enabled", True)
+    status = "High" if alerted else "No speech" if not updates else "Normal" if verdict else "Uncertain"
     peer = call["calleeUid"] if uid == call["callerUid"] else call["callerUid"]
     seconds = max(0, int((utc_now() - to_utc(accepted_at)).total_seconds()))
     ref.set({
@@ -128,7 +129,10 @@ def finish_call(call_id: str, user: dict = Depends(current_user)):
         "duration": f"{seconds // 60:02d}:{seconds % 60:02d}",
         "autoDropped": False,
         "terminationReason": ("AI voice suspected in several checks in a row." if alerted else
-                              "No AI voice alert." if updates else "No voice was analysed."),
+                              "No voice was analysed." if not updates else
+                              "No AI voice alert." if verdict else
+                              "Uncertain: the VoIP check is not calibrated yet. Scores were logged only."),
+        "quietUpdates": result.get("quiet_updates", 0),
         "timestamp": firestore.SERVER_TIMESTAMP,
     })
     voip_eval.save_result(call_id, call, uid, session, result, status)

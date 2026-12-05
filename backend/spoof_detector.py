@@ -78,7 +78,7 @@ class SpoofDetector:
         log_odds = float(logits[self.spoof_index] - logits[1 - self.spoof_index])
         return p, log_odds
 
-    def analyze_array(self, wav, sr, threshold=None):
+    def analyze_array(self, wav, sr, threshold=None, min_window_rms=0.0):
         """threshold: raw P(spoof) boundary; None = the one in calibration.json."""
         thr = self.threshold if threshold is None else float(threshold)
         wav = np.asarray(wav, dtype=np.float32)
@@ -94,6 +94,18 @@ class SpoofDetector:
                 starts.append(len(wav) - self.win)
             windows = [(s / SR, wav[s:s + self.win]) for s in starts]
 
+        # Speech gate: each window is scaled to the same loudness before scoring, so a
+        # near-silent window turns into plain noise, which the model calls "spoof".
+        rms = [float(np.sqrt(np.mean(w ** 2))) for _, w in windows]
+        quiet = sum(r < min_window_rms for r in rms)
+        kept = [(t, w) for (t, w), r in zip(windows, rms) if r >= min_window_rms]
+        if not kept:
+            return {"is_spoof": False, "risk_score": 0.0, "confidence": "low", "spoof_probability": 0.0,
+                    "threshold": round(thr, 4), "flagged_window_ratio": 0.0, "num_windows": 0,
+                    "quiet_windows": quiet, "speech_seconds_analyzed": 0.0, "sufficient_audio": False,
+                    "raw_log_odds": None, "window_scores": []}
+        rms = [r for r in rms if r >= min_window_rms]
+        windows = kept
         out = [self._score_window(w) for _, w in windows]
         scores = [p for p, _ in out]
         # Calibrated risk: log-odds shifted so the dev-calibrated threshold maps to 0.5.
@@ -114,11 +126,14 @@ class SpoofDetector:
             "threshold": round(thr, 4),
             "flagged_window_ratio": round(ratio, 3),
             "num_windows": len(scores),
+            "quiet_windows": quiet,
+            "raw_log_odds": round(float(np.mean([lo for _, lo in out])), 4),   # before calibration
             "speech_seconds_analyzed": round(duration, 2),
             "sufficient_audio": duration >= self.min_speech_seconds,
-            "window_scores": [{"start_s": round(t, 2), "spoof_probability": round(p, 4),
+            "window_scores": [{"start_s": round(t, 2), "spoof_probability": round(p, 6),
+                               "log_odds": round(lo, 3), "rms": round(r, 5),
                                "risk_score": round(1.0 / (1.0 + math.exp(-m)), 4)}
-                              for (t, _), p, m in zip(windows, scores, margins)],
+                              for (t, _), p, (_, lo), m, r in zip(windows, scores, out, margins, rms)],
         }
 
     def analyze_file(self, path):

@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'remote_audio_recorder.dart';
 import 'voip_api.dart';
 import 'voip_detector.dart';
 import 'voip_samples.dart';
@@ -34,6 +35,8 @@ class VoipCall extends ChangeNotifier {
   bool peerJoined = false;
   int seconds = 0;
   VoipDetector? detector;
+  final RemoteAudioRecorder _recorder = RemoteAudioRecorder();
+  int _frames = 0;
 
   RtcEngine? _engine;
   AudioFrameObserver? _observer;
@@ -174,6 +177,15 @@ class VoipCall extends ChangeNotifier {
       ));
       await engine.enableAudio();
       await engine.setDefaultAudioRouteToSpeakerphone(false); // earpiece
+      // AI noise suppression is off by default in Agora; set it explicitly so it is known.
+      // Agora's standard echo/noise/gain processing (3A) stays on and cannot be read from here.
+      try {
+        await engine.setAINSMode(
+            enabled: false, mode: AudioAinsMode.ainsModeBalanced);
+        debugPrint('[VS] agora AI noise suppression: off');
+      } catch (e) {
+        debugPrint('[VS] agora AI noise suppression setting failed: $e');
+      }
 
       // The other person's decoded voice only: 16 kHz, mono, 0.1 s per frame.
       await engine.setPlaybackAudioFrameBeforeMixingParameters(
@@ -181,7 +193,15 @@ class VoipCall extends ChangeNotifier {
       final observer = AudioFrameObserver(
         onPlaybackAudioFrameBeforeMixing: (_, uid, frame) {
           final pcm = frame.buffer;
+          if (_frames++ % 100 == 0) {
+            debugPrint('[VS] agora frame #$_frames uid=$uid '
+                'sr=${frame.samplesPerSec} ch=${frame.channels} '
+                'samplesPerChannel=${frame.samplesPerChannel} '
+                'bytesPerSample=${frame.bytesPerSample} bytes=${pcm?.length} '
+                '(requested 16000 Hz, 1 ch, 1600 samples; no resampling in the app)');
+          }
           if (pcm != null) {
+            _recorder.add(pcm);
             detector?.addRemoteFrame(
                 pcm, frame.samplesPerSec, frame.channels);
           }
@@ -207,6 +227,7 @@ class VoipCall extends ChangeNotifier {
       }
       if (_closing) return;
       _native.invokeMethod('setCallMode', {'on': true}).ignore();
+      await _recorder.start(callId);
       _peerTimer = Timer(const Duration(seconds: 25), () {
         if (!peerJoined) hangUp('The other phone did not connect');
       });
@@ -294,6 +315,7 @@ class VoipCall extends ChangeNotifier {
     _engine = null;
     try {
       await detector?.stop();
+      await _recorder.stop();
       if (engine != null) {
         if (_observer != null) {
           engine.getMediaEngine().unregisterAudioFrameObserver(_observer!);

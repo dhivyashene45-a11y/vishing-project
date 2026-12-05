@@ -77,7 +77,7 @@ def test_profiles_have_own_thresholds_and_default_is_unchanged():
     assert default["calibration_profile"] == "speaker"
     assert voip_res["calibration_profile"] == "voip"
     assert voip_res["threshold"] == pytest.approx(0.0097, abs=1e-4)
-    assert voip_res["raw_spoof_probability"] == speaker["raw_spoof_probability"]
+    assert voip_res["raw_log_odds"] == speaker["raw_log_odds"]      # same model, loud audio: no window gated
     with pytest.raises(ValueError):
         det.analyze(audio, 16000, "nope")
 
