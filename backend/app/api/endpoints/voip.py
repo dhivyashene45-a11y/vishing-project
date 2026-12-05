@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from ...core.firebase import current_user, get_db
 from ...core.timeutil import to_utc, utc_now
 from ...models.wav2vec2_model import MODEL_VERSION, session_store
-from ...services import voip_eval
+from ...services import phone_numbers, voip_eval
 from ...services.agora_token import build_voice_token
 
 router = APIRouter()
@@ -49,18 +49,6 @@ def voip_token(req: TokenRequest, user: dict = Depends(current_user)):
             "expiresIn": TOKEN_SECONDS}
 
 
-# ------------------------------------------------------------------ find someone to call
-class LookupRequest(BaseModel):
-    email: str = Field(max_length=254)
-
-
-def find_account(email: str):
-    try:
-        return auth.get_user_by_email(email)
-    except Exception:
-        return None
-
-
 def account_email(uid: str) -> str:
     try:
         return auth.get_user(uid).email or "Unknown"
@@ -68,18 +56,13 @@ def account_email(uid: str) -> str:
         return "Unknown"
 
 
-@router.post("/voip/lookup")
-def lookup(req: LookupRequest, user: dict = Depends(current_user)):
-    """Exact email only, so nobody can download a list of all users."""
-    found = find_account(req.email.strip())
-    if found is None or not found.email_verified or found.disabled or found.uid == user["uid"]:
-        raise HTTPException(status_code=404, detail="No user with this email can be called.")
-    return {"uid": found.uid, "email": found.email}
-
-
 # ------------------------------------------------------------------ save the result
+class FinishRequest(BaseModel):
+    contactName: str = Field(default="", max_length=80)     # the user's own name for the other person
+
+
 @router.post("/voip/calls/{call_id}/finish")
-def finish_call(call_id: str, user: dict = Depends(current_user)):
+def finish_call(call_id: str, body: FinishRequest | None = None, user: dict = Depends(current_user)):
     """
     Saves one call log for this user. The scores come from the server's own session, not from
     the phone. Calling it twice gives the first result.
@@ -107,6 +90,7 @@ def finish_call(call_id: str, user: dict = Depends(current_user)):
     status = "High" if alerted else "No speech" if not updates else "Normal" if verdict else "Uncertain"
     peer = call["calleeUid"] if uid == call["callerUid"] else call["callerUid"]
     seconds = max(0, int((utc_now() - to_utc(accepted_at)).total_seconds()))
+    peer_number = phone_numbers.number_of(db, peer)
     ref.set({
         "ownerUid": uid,
         "userEmail": user.get("email") or "",
@@ -114,8 +98,9 @@ def finish_call(call_id: str, user: dict = Depends(current_user)):
         "callId": call_id,
         "peerUid": peer,
         "analysedParty": peer,
-        "phone_number": account_email(peer),
-        "contact_name": "",
+        "phone_number": (peer_number or {}).get("number") or "Unknown number",
+        "peerNumberVerified": bool((peer_number or {}).get("verified")),
+        "contact_name": (body.contactName if body else "") or "",
         "contact_type": "In-app call",
         "status": status,
         "isSpoofed": alerted,
@@ -150,8 +135,9 @@ class EvalLabel(BaseModel):
 
 
 def eval_caller(user: dict = Depends(current_user)) -> dict:
-    if user["uid"] not in voip_eval.allowed_callers():
-        raise HTTPException(status_code=403, detail="This account is not in EVAL_CALLER_UIDS (backend/.env).")
+    """Any signed-in user, while the server allows labelled calls (EVAL_RECORDING is not 'off')."""
+    if not voip_eval.recording_enabled():
+        raise HTTPException(status_code=403, detail="Labelled evaluation calls are switched off on this server.")
     return user
 
 

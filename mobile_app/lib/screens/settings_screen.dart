@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import '../services/grant_service.dart';
+import '../utils/dev_mode.dart';
+import 'phone_number_screen.dart';
+import 'package:flutter/foundation.dart';
 import '../services/call_stream_processor.dart';
 import '../services/voip/voip_settings.dart';
 import '../theme/app_theme.dart';
@@ -45,7 +48,21 @@ class SettingsScreen extends StatelessWidget {
           const SizedBox(height: 16),
           _buildSection(
             title: 'In-app calls',
-            children: const [_VoiceCheckSwitch()],
+            children: [
+              _buildTile(
+                icon: Icons.phone_android,
+                title: 'My phone number',
+                subtitle: 'Others call you on this number',
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => const PhoneNumberScreen())),
+              ),
+              const _VoiceCheckSwitch(),
+            ],
+          ),
+          const SizedBox(height: 16),
+          _buildSection(
+            title: 'Developer',
+            children: const [_DeveloperSwitch()],
           ),
           const SizedBox(height: 16),
           _buildSection(
@@ -291,6 +308,47 @@ class _OutgoingSwitchState extends State<_OutgoingSwitch> {
         await p.setBool(CallStreamProcessor.outgoingKey, v);
         if (mounted) setState(() => _on = v);
       },
+    );
+  }
+}
+
+/// Shows the Recording checklist and Simulated AI caller in release builds.
+class _DeveloperSwitch extends StatefulWidget {
+  const _DeveloperSwitch();
+
+  @override
+  State<_DeveloperSwitch> createState() => _DeveloperSwitchState();
+}
+
+class _DeveloperSwitchState extends State<_DeveloperSwitch> {
+  bool _on = false;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((p) {
+      if (mounted) setState(() => _on = p.getBool(DevMode.key) ?? false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile(
+      title: const Text('Developer mode',
+          style: TextStyle(color: AppTheme.textPrimary)),
+      subtitle: const Text(
+          kDebugMode
+              ? 'Always on in this debug build'
+              : 'Shows the Recording checklist and test tools',
+          style: AppTheme.bodySmall),
+      value: kDebugMode || _on,
+      onChanged: kDebugMode
+          ? null
+          : (v) async {
+              final p = await SharedPreferences.getInstance();
+              await p.setBool(DevMode.key, v);
+              if (mounted) setState(() => _on = v);
+            },
     );
   }
 }

@@ -56,8 +56,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (created is! Timestamp || !_seenCalls.add(doc.id)) continue;
       final age = DateTime.now().difference(created.toDate()).inSeconds;
       if (age > 60 || VoipCall.active != null) continue; // old, or busy
-      final call = VoipCall.incoming(
-          doc.id, (doc.data()['callerEmail'] ?? 'Unknown').toString());
+      final call = VoipCall.incoming(doc.id, doc.data());
       Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => InCallScreen(call: call)));
       break;

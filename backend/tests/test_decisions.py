@@ -74,12 +74,10 @@ def world(monkeypatch, tmp_path):
                      "D:\\x\\edge\\b.wav,ai,edge-tts,ms-MY,tax,ms,test,36.2\n", encoding="utf-8")
     monkeypatch.setattr(ev, "CLIPS", clips)
     monkeypatch.setattr(fb, "decode_token", lambda t: {"uid": t[5:]})
-    monkeypatch.setenv("EVAL_CALLER_UIDS", "alice")
     db = FakeDb(call_logs={}, voip_calls={
         c: {"callerUid": "alice", "calleeUid": "bob", "status": "ended", "simulated": c.startswith("ai"),
             "acceptedAt": datetime.now(timezone.utc)} for c in ("ai1", "real1", "real2", "real3")})
     monkeypatch.setattr(voip, "get_db", lambda: db)
-    monkeypatch.setattr(voip, "account_email", lambda uid: uid)
     return tmp_path
 
 
@@ -95,8 +93,10 @@ def finish(call, seconds, uid="bob", loud=0.1):
     return client.post(f"/api/v1/voip/calls/{call}/finish", headers={"Authorization": f"Bearer good:{uid}"})
 
 
-def test_label_rules(world):
-    assert label("real1", uid="bob").status_code == 403
+def test_label_rules(world, monkeypatch):
+    monkeypatch.setenv("EVAL_RECORDING", "off")
+    assert label("real1").status_code == 403                         # server switch off
+    monkeypatch.delenv("EVAL_RECORDING")
     assert label("real1", consent=False).status_code == 400
     assert label("ai1", label="ai").status_code == 400               # no file
     assert label("../x").status_code == 422

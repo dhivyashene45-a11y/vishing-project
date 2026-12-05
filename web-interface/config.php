@@ -100,6 +100,12 @@ function verdictClass(string $verdict): string {
 }
 
 /** Hides most of a number (used for calls that were not flagged). */
+/** ' (verified number)' / ' (not verified)' for in-app calls, '' for SIM calls. */
+function numberBadge(array $c): string {
+    if (($c['channel'] ?? '') !== 'voip' || !array_key_exists('number_verified', $c) || $c['number_verified'] === null) return '';
+    return $c['number_verified'] ? ' (verified number)' : ' (not verified)';
+}
+
 function maskNumber(string $phone): string {
     $len = strlen($phone);
     return $len <= 6 ? str_repeat('*', $len) : substr($phone, 0, 4) . str_repeat('*', $len - 6) . substr($phone, -2);

@@ -19,6 +19,9 @@ class CallReport {
   final String model;
   final String hash;
 
+  /// In-app calls only: true / false; null for SIM calls.
+  final bool? numberVerified;
+
   const CallReport._({
     required this.verdict,
     required this.risk,
@@ -30,6 +33,7 @@ class CallReport {
     required this.checks,
     required this.model,
     required this.hash,
+    required this.numberVerified,
   });
 
   factory CallReport.fromLog(Map<String, dynamic> log) {
@@ -95,6 +99,9 @@ class CallReport {
       hash: text(log['audio_hash'] ?? log['sha256_hash']) == notRecorded
           ? 'No hash'
           : text(log['audio_hash'] ?? log['sha256_hash']),
+      numberVerified: log['channel'] == 'voip'
+          ? log['peerNumberVerified'] == true
+          : null,
     );
   }
 
@@ -116,6 +123,8 @@ class CallReport {
   List<(String, String)> get rows => [
         ('Verdict', verdict),
         ('Caller', caller),
+        if (numberVerified != null)
+          ('Number', numberVerified! ? 'Verified number' : 'Not verified'),
         ('Time', time),
         ('Stored time (UTC)', timeUtc),
         ('Peak AI-voice risk', riskText),

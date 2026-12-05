@@ -9,7 +9,7 @@ if (!$c) {
 $rows = '';
 foreach ([
     'User' => $c['userEmail'],
-    'Caller' => $c['is_spoofed'] ? $c['phone'] : maskNumber($c['phone']),
+    'Caller' => ($c['is_spoofed'] ? $c['phone'] : maskNumber($c['phone'])) . numberBadge($c),
     'Time' => $c['timestamp'], 'Stored time (UTC)' => $c['timestamp_utc'] ?? '—', 'Channel' => $c['channel'], 'Verdict' => $c['verdict'],
     'Peak AI-voice risk' => showRisk($c['risk']), 'Checks made' => $c['analyses'] ?? '—',
     'Model' => $c['model_version'] ?? '—', 'Calibration' => $c['calibration_profile'] ?? '—',

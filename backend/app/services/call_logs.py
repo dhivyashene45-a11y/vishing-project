@@ -67,6 +67,7 @@ def to_row(log: dict) -> dict:
         "calibration_profile": log.get("calibrationProfile"),
         "channel": log.get("channel") or "cellular",
         "analysed_party": log.get("analysedParty"),
+        "number_verified": log.get("peerNumberVerified"),
         "simulated": bool(log.get("simulated", False)),
         "alert_seconds": log.get("alertTimeSeconds"),
     }

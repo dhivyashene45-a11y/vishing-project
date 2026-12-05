@@ -194,20 +194,6 @@ def test_investigator_login(monkeypatch):
 
 
 # ---------------------------------------------------------------- find a user, save a call
-def test_lookup(monkeypatch):
-    people = {"bob@x.org": SimpleNamespace(uid="bob", email="bob@x.org", email_verified=True, disabled=False),
-              "new@x.org": SimpleNamespace(uid="new", email="new@x.org", email_verified=False, disabled=False),
-              "alice@x.org": SimpleNamespace(uid="alice", email="alice@x.org", email_verified=True, disabled=False)}
-    monkeypatch.setattr(voip, "find_account", people.get)
-
-    def ask(email, headers=AUTH):
-        return client.post("/api/v1/voip/lookup", json={"email": email}, headers=headers)
-    assert ask("bob@x.org").json() == {"uid": "bob", "email": "bob@x.org"}
-    assert ask("bob@x.org", {}).status_code == 401
-    for email in ("new@x.org", "alice@x.org", "nobody@x.org"):
-        assert ask(email).status_code == 404
-
-
 @pytest.fixture
 def ended(monkeypatch):
     db = FakeDb(call_logs={}, voip_calls={
@@ -215,7 +201,8 @@ def ended(monkeypatch):
                "acceptedAt": datetime.now(timezone.utc) - timedelta(seconds=65)},
         "e2": {"callerUid": "alice", "calleeUid": "bob", "status": "declined"}})
     monkeypatch.setattr(voip, "get_db", lambda: db)
-    monkeypatch.setattr(voip, "account_email", lambda uid: f"{uid}@x.org")
+    db.store["phone_index"] = {"+60111111111": {"uid": "alice", "verified": True},
+                               "+60122222222": {"uid": "bob", "verified": False}}
     return db
 
 
@@ -234,6 +221,7 @@ def test_finish_saves_server_scores(ended):
     assert (log["alertTimeSeconds"], log["riskTimeline"]) == (8.1, [{"t": 4.0, "risk": 0.9}])
     assert log["calibrationProfile"] == "voip" and log["simulated"] is True
     assert log["duration"].startswith("01:0")
+    assert (log["phone_number"], log["peerNumberVerified"]) == ("+60111111111", True)
     assert finish("bob", "e1").json()["status"] == "High"          # second time: same result
     assert len(ended.store["call_logs"]) == 1
 

@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// NOT PUBLISHED YET. Anything not listed here is denied for every client.
+// Anything not listed here (phone_index, number_reports, email_otps, ...) is denied for every client.
 // The backend uses the Admin SDK, which these rules do not limit.
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -72,14 +72,25 @@ service cloud.firestore {
 
       allow read: if signedIn() && (caller() || callee());
 
+      // The caller's number must be theirs: the number Firebase verified (in the token),
+      // or their own entry in phone_index (written only by the backend; 'not verified').
+      function ownNumber() {
+        return next().callerNumberVerified == true
+          ? request.auth.token.phone_number == next().callerNumber
+          : get(/databases/$(database)/documents/phone_index/$(next().callerNumber)).data.uid
+              == request.auth.uid;
+      }
+
       allow create: if hasVerifiedEmail()
-        && next().keys().hasOnly(['callerUid', 'callerEmail', 'calleeUid',
-            'calleeEmail', 'channelId', 'status', 'simulated', 'createdAt'])
+        && next().keys().hasOnly(['callerUid', 'callerNumber', 'callerNumberVerified',
+            'calleeUid', 'calleeNumber', 'channelId', 'status', 'simulated', 'createdAt'])
         && next().callerUid == request.auth.uid
-        && next().callerEmail == request.auth.token.email
+        && next().callerNumber is string
+        && next().callerNumberVerified is bool
+        && ownNumber()
         && next().calleeUid is string
         && next().calleeUid != request.auth.uid
-        && next().calleeEmail is string
+        && next().calleeNumber is string
         && next().channelId == callId
         && next().status == 'ringing'
         && next().simulated is bool

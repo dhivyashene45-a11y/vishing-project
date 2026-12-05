@@ -5,7 +5,9 @@ import '../../services/voip/voip_call.dart';
 import '../../services/voip/voip_samples.dart';
 import '../../services/voip/voip_settings.dart';
 import '../../theme/app_theme.dart';
+import '../../utils/phone_format.dart';
 import 'in_call_screen.dart';
+import 'number_field.dart';
 
 /// Makes labelled test calls. The server saves the audio and the label.
 class EvalScreen extends StatefulWidget {
@@ -16,7 +18,7 @@ class EvalScreen extends StatefulWidget {
 }
 
 class _EvalScreenState extends State<EvalScreen> {
-  final _email = TextEditingController();
+  final _number = TextEditingController();
   final _source = TextEditingController();
   bool _ai = false;
   String _group = 'dev';
@@ -41,7 +43,7 @@ class _EvalScreenState extends State<EvalScreen> {
         (await VoipSamples.list()).where((c) => c.group.isNotEmpty).toList();
     if (!mounted) return;
     setState(() {
-      _email.text = prefs.getString('eval_email') ?? '';
+      _number.text = prefs.getString('eval_number') ?? '';
       _clips = clips;
     });
     await _refresh();
@@ -64,7 +66,9 @@ class _EvalScreenState extends State<EvalScreen> {
   String _clean(Object e) => e.toString().replaceFirst('Exception: ', '');
 
   String? get _missing {
-    if (_email.text.trim().isEmpty) return 'Enter the email of phone B.';
+    if (normalizePhone(_number.text) == null) {
+      return 'Enter the phone number of phone B.';
+    }
     if (!_ai && _source.text.trim().isEmpty) return 'Enter the speaker ID.';
     if (_ai && _clip == null) {
       return _clips.isEmpty
@@ -89,12 +93,11 @@ class _EvalScreenState extends State<EvalScreen> {
     try {
       await VoipSettings.setDetectionEnabled(true);
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('eval_email', _email.text.trim());
-      final user = await VoipApi.lookup(_email.text.trim());
+      await prefs.setString('eval_number', _number.text.trim());
+      final user = await VoipApi.lookup(normalizePhone(_number.text)!);
       final sample = _ai ? _clip : null;
       final call = await VoipCall.start(
-        user['uid'] as String,
-        user['email'] as String,
+        user,
         sampleName: sample?.path,
         beforeRinging: (id) => VoipApi.evalLabel({
           'callId': id,
@@ -131,7 +134,7 @@ class _EvalScreenState extends State<EvalScreen> {
 
   @override
   void dispose() {
-    _email.dispose();
+    _number.dispose();
     _source.dispose();
     super.dispose();
   }
@@ -187,10 +190,7 @@ class _EvalScreenState extends State<EvalScreen> {
       body: ListView(padding: const EdgeInsets.all(16), children: [
         _checklist(),
         const SizedBox(height: 16),
-        TextField(
-            controller: _email,
-            style: white,
-            decoration: box('Email of phone B')),
+        NumberField(controller: _number, label: 'Phone number of phone B'),
         const SizedBox(height: 12),
         SegmentedButton<bool>(
           segments: const [

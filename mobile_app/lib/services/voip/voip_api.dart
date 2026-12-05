@@ -48,12 +48,41 @@ class VoipApi {
     return data;
   }
 
-  static Future<Map<String, dynamic>> lookup(String email) =>
-      _post('lookup', {'email': email});
+  /// By exact number. Returns uid, displayName, number, verified.
+  static Future<Map<String, dynamic>> lookup(String number) =>
+      _post('lookup', {'number': number});
+
+  static Future<Map<String, dynamic>> precheck(String callId) async {
+    final response = await http.get(
+      Uri.parse(
+          '${AppConfig.backendBaseUrl}/api/v1/voip/calls/$callId/precheck'),
+      headers: {'Authorization': 'Bearer ${await idToken()}'},
+    ).timeout(const Duration(seconds: 10));
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    if (response.statusCode != 200) throw Exception(data['detail']);
+    return data;
+  }
+
+  static Future<void> report(String number, String reason) async {
+    final response = await http
+        .post(
+          Uri.parse('${AppConfig.backendBaseUrl}/api/v1/numbers/report'),
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ${await idToken()}',
+          },
+          body: jsonEncode({'number': number, 'reason': reason}),
+        )
+        .timeout(const Duration(seconds: 10));
+    if (response.statusCode != 200) {
+      throw Exception((jsonDecode(response.body) as Map)['detail']);
+    }
+  }
 
   static Future<Map<String, dynamic>> token(String callId) =>
       _post('token', {'callId': callId});
 
-  static Future<Map<String, dynamic>> finish(String callId) =>
-      _post('calls/$callId/finish');
+  static Future<Map<String, dynamic>> finish(String callId,
+          {String contactName = ''}) =>
+      _post('calls/$callId/finish', {'contactName': contactName});
 }

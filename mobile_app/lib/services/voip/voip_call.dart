@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
+import '../phone_service.dart';
 import 'remote_audio_recorder.dart';
 import 'voip_api.dart';
 import 'voip_detector.dart';
@@ -22,7 +23,11 @@ class VoipCall extends ChangeNotifier {
   static VoipCall? active;
 
   final String callId;
-  final String peerEmail;
+  /// The other person's number (E.164), name from my contacts, and whether the number is verified.
+  final String peerNumber;
+  final bool peerVerified;
+  String contactName = '';
+  Map<String, dynamic>? precheck; // incoming calls only
   final bool isCaller;
 
   /// Plays this file into the call instead of the microphone (test mode).
@@ -48,8 +53,8 @@ class VoipCall extends ChangeNotifier {
   bool _closing = false;
   bool _disposed = false;
 
-  VoipCall._(this.callId, this.peerEmail,
-      {required this.isCaller, this.sampleName}) {
+  VoipCall._(this.callId, this.peerNumber,
+      {required this.isCaller, required this.peerVerified, this.sampleName}) {
     active = this;
     _watch();
   }
@@ -58,31 +63,89 @@ class VoipCall extends ChangeNotifier {
       FirebaseFirestore.instance.collection('voip_calls');
 
   // ------------------------------------------------------------- start
-  static Future<VoipCall> start(String calleeUid, String calleeEmail,
+  static Future<VoipCall> start(Map<String, dynamic> callee,
       {String? sampleName,
       Future<void> Function(String callId)? beforeRinging}) async {
     final user = FirebaseAuth.instance.currentUser!;
+    final mine = await PhoneService.mine();
+    if (mine['number'] == null) {
+      throw Exception('Add your phone number in Settings first.');
+    }
+    if (mine['verified'] == true) {
+      await user.getIdToken(true); // the token must contain the verified number
+    }
     final doc = _calls.doc();
     await beforeRinging?.call(doc.id); // saves the evaluation label first
     await doc.set({
       'callerUid': user.uid,
-      'callerEmail': user.email,
-      'calleeUid': calleeUid,
-      'calleeEmail': calleeEmail,
+      'callerNumber': mine['number'],
+      'callerNumberVerified': mine['verified'] == true,
+      'calleeUid': callee['uid'],
+      'calleeNumber': callee['number'],
       'channelId': doc.id,
       'status': 'ringing',
       'simulated': sampleName != null,
       'createdAt': FieldValue.serverTimestamp(),
     });
-    return VoipCall._(doc.id, calleeEmail,
-        isCaller: true, sampleName: sampleName);
-  }
-
-  factory VoipCall.incoming(String callId, String callerEmail) {
-    final call = VoipCall._(callId, callerEmail, isCaller: false);
-    _native.invokeMethod('setRinging', {'on': true}).ignore();
+    final call = VoipCall._(doc.id, callee['number'] as String,
+        isCaller: true,
+        peerVerified: callee['verified'] == true,
+        sampleName: sampleName);
+    call._lookUpContact();
     return call;
   }
+
+  factory VoipCall.incoming(String callId, Map<String, dynamic> data) {
+    final call = VoipCall._(
+        callId, (data['callerNumber'] ?? 'Unknown number').toString(),
+        isCaller: false, peerVerified: false);
+    _native.invokeMethod('setRinging', {'on': true}).ignore();
+    call._runPrecheck();
+    return call;
+  }
+
+  /// Name from my contacts. Only if contacts permission was already given.
+  Future<bool> _lookUpContact() async {
+    try {
+      if (!await Permission.contacts.isGranted) return false;
+      final name = await _native
+          .invokeMethod<String>('lookupContactName', {'phoneNumber': peerNumber});
+      contactName = name ?? '';
+      _notify();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Module 1 for in-app calls: risk of the caller's number, before answering.
+  Future<void> _runPrecheck() async {
+    final checkedContacts = await _lookUpContact();
+    try {
+      final r = await VoipApi.precheck(callId);
+      final reasons = List<String>.from(r['reasons'] as List);
+      var level = r['level'] as String;
+      if (!checkedContacts) {
+        reasons.add('Your contacts were not checked (no permission).');
+      } else if (contactName.isEmpty) {
+        reasons.add('Not in your contacts.');
+        if (level == 'low') level = 'medium';
+      }
+      precheck = {...r, 'level': level, 'reasons': reasons};
+      _verifiedFromServer = r['verified'] == true;
+    } catch (e) {
+      precheck = {
+        'level': 'unknown',
+        'reasons': ['The number could not be checked: $e'],
+      };
+    }
+    _notify();
+  }
+
+  bool? _verifiedFromServer;
+
+  /// For incoming calls the server confirms the number; the caller's own claim is not trusted.
+  bool get numberVerified => isCaller ? peerVerified : _verifiedFromServer == true;
 
   /// Calls that are ringing for me now.
   static Stream<QuerySnapshot<Map<String, dynamic>>> incomingCalls() {
@@ -329,7 +392,7 @@ class VoipCall extends ChangeNotifier {
     // With detection off there is no result, so no log is saved.
     if (_answered && detector != null) {
       try {
-        final r = await VoipApi.finish(callId);
+        final r = await VoipApi.finish(callId, contactName: contactName);
         debugPrint('[VS] voip log saved: ${r['logId']} status=${r['status']}');
       } catch (e) {
         debugPrint('[VS] voip log not saved: $e');

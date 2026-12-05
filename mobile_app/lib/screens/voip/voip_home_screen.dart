@@ -1,10 +1,12 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../services/voip/voip_api.dart';
 import '../../services/voip/voip_call.dart';
 import '../../services/voip/voip_samples.dart';
 import '../../theme/app_theme.dart';
+import '../../utils/dev_mode.dart';
+import '../../utils/phone_format.dart';
+import 'number_field.dart';
 import 'eval_screen.dart';
 import 'in_call_screen.dart';
 import 'voip_consent.dart';
@@ -18,8 +20,9 @@ class VoipHomeScreen extends StatefulWidget {
 }
 
 class _VoipHomeScreenState extends State<VoipHomeScreen> {
-  static const _recentKey = 'voip_recent_emails';
-  final _email = TextEditingController();
+  static const _recentKey = 'voip_recent_numbers';
+  final _number = TextEditingController();
+  bool _dev = false;
   List<String> _recent = [];
   List<VoipSample> _samples = [];
   VoipSample? _sample;
@@ -34,27 +37,34 @@ class _VoipHomeScreenState extends State<VoipHomeScreen> {
 
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
-    final samples = kDebugMode ? await VoipSamples.list() : <VoipSample>[];
+    final dev = await DevMode.isOn();
+    final samples = dev ? await VoipSamples.list() : <VoipSample>[];
     if (!mounted) return;
     setState(() {
+      _dev = dev;
       _recent = prefs.getStringList(_recentKey) ?? [];
       _samples = samples;
       _sample = samples.isEmpty ? null : samples.first;
     });
   }
 
-  Future<void> _call(String email) async {
-    if (_busy || email.trim().isEmpty || VoipCall.active != null) return;
+  Future<void> _call(String raw) async {
+    if (_busy || VoipCall.active != null) return;
+    final number = normalizePhone(raw);
+    if (number == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Enter a valid number, e.g. 012-345 6789.')));
+      return;
+    }
     FocusScope.of(context).unfocus();
     setState(() => _busy = true);
     try {
       await askVoipConsent(context);
-      final user = await VoipApi.lookup(email.trim());
-      final call = await VoipCall.start(
-          user['uid'] as String, user['email'] as String,
+      final user = await VoipApi.lookup(number);
+      final call = await VoipCall.start(user,
           sampleName: _testMode ? _sample?.path : null);
       final recent =
-          [call.peerEmail, ..._recent.where((e) => e != call.peerEmail)]
+          [call.peerNumber, ..._recent.where((e) => e != call.peerNumber)]
               .take(10)
               .toList();
       final prefs = await SharedPreferences.getInstance();
@@ -78,7 +88,7 @@ class _VoipHomeScreenState extends State<VoipHomeScreen> {
 
   @override
   void dispose() {
-    _email.dispose();
+    _number.dispose();
     super.dispose();
   }
 
@@ -89,30 +99,22 @@ class _VoipHomeScreenState extends State<VoipHomeScreen> {
       appBar: AppBar(
           title: const Text('In-app call'), backgroundColor: AppTheme.surface),
       body: ListView(padding: const EdgeInsets.all(16), children: [
-        TextField(
-          controller: _email,
-          keyboardType: TextInputType.emailAddress,
-          autocorrect: false,
-          style: const TextStyle(color: Colors.white),
-          decoration: const InputDecoration(
-              labelText: 'Email of the person to call',
-              border: OutlineInputBorder()),
-        ),
+        NumberField(controller: _number, label: 'Number to call'),
         const SizedBox(height: 12),
         FilledButton.icon(
-          onPressed: _busy ? null : () => _call(_email.text),
+          onPressed: _busy ? null : () => _call(_number.text),
           icon: const Icon(Icons.call),
           label: Text(_busy ? 'Please wait...' : 'Call'),
         ),
         const SizedBox(height: 16),
-        for (final email in _recent)
+        for (final number in _recent)
           ListTile(
             leading: const Icon(Icons.history, color: Colors.white54),
-            title: Text(email, style: const TextStyle(color: Colors.white)),
+            title: Text(number, style: const TextStyle(color: Colors.white)),
             trailing: const Icon(Icons.call, color: AppTheme.success),
-            onTap: _busy ? null : () => _call(email),
+            onTap: _busy ? null : () => _call(number),
           ),
-        if (kDebugMode) ...[
+        if (_dev) ...[
           const Divider(),
           ListTile(
             leading: const Icon(Icons.checklist, color: Colors.white54),

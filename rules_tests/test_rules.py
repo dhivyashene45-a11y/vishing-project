@@ -24,6 +24,7 @@ PEOPLE = {
     "not signed in": None,
     "unverified copy of alice": ("mallory", "alice@x.org", False),
 }
+PHONE = {"alice": "+60111111111"}
 
 
 def headers(person):
@@ -34,6 +35,7 @@ def headers(person):
         return {}
     uid, email, verified = who
     claims = {"sub": uid, "user_id": uid, "email": email, "email_verified": verified, "aud": "demo-rules",
+              **({"phone_number": PHONE[uid]} if uid in PHONE else {}),
               "iss": "https://securetoken.google.com/demo-rules", "iat": int(time.time()),
               "exp": int(time.time()) + 3600, "auth_time": int(time.time()),
               "firebase": {"sign_in_provider": "password", "identities": {}}}
@@ -195,9 +197,13 @@ def run():
     check("add extra field to grant", A, write(A, "access_grants/alice", grant("alice@x.org", True, status="accepted"), "update"), False)
 
     # --- in-app calls
-    def call(cid, uid="alice", email="alice@x.org", to="bob", **more):
-        return {"callerUid": uid, "callerEmail": email, "calleeUid": to, "calleeEmail": "bob@x.org",
-                "channelId": cid, "status": "ringing", "simulated": False, "createdAt": NOW, **more}
+    write("admin", "phone_index/+60111111111", {"uid": "alice", "verified": False})
+    write("admin", "phone_index/+60122222222", {"uid": "bob", "verified": False})
+
+    def call(cid, uid="alice", number="+60111111111", to="bob", verified=False, **more):
+        return {"callerUid": uid, "callerNumber": number, "callerNumberVerified": verified, "calleeUid": to,
+                "calleeNumber": "+60122222222", "channelId": cid, "status": "ringing", "simulated": False,
+                "createdAt": NOW, **more}
 
     def step(person, cid, status, stamp):
         return write(person, f"voip_calls/{cid}", {"status": status, stamp: NOW}, "update")
@@ -210,7 +216,10 @@ def run():
     check("call: listen for calls to me", B, query(B, "voip_calls", "calleeUid", "bob"), True)
     check("call: listen for someone else's calls", I, query(I, "voip_calls", "calleeUid", "bob"), False)
     check("call: pretend to be alice", B, write(B, "voip_calls/k2", call("k2")), False)
-    check("call: fake caller email", B, write(B, "voip_calls/k3", call("k3", "bob", "alice@x.org", "alice")), False)
+    check("call: use alice's number", B, write(B, "voip_calls/k3", call("k3", "bob", "+60111111111", "alice")), False)
+    check("call: claim unverified number is verified", B, write(B, "voip_calls/k3b", call("k3b", "bob", "+60122222222", "alice", verified=True)), False)
+    check("call: verified number from token", A, write(A, "voip_calls/k3d", call("k3d", verified=True, number="+60111111111")), True)
+    check("call: number not registered", A, write(A, "voip_calls/k3c", call("k3c", number="+60199999999")), False)
     check("call: call yourself", A, write(A, "voip_calls/k4", call("k4", to="alice")), False)
     check("call: start as already accepted", A, write(A, "voip_calls/k5", call("k5", status="accepted")), False)
     check("call: wrong channel", A, write(A, "voip_calls/k6", call("k1")), False)
@@ -229,6 +238,10 @@ def run():
     check("call: callee declines", B, step(B, "k9", "declined", "endedAt"), True)
 
     # --- old or unknown collections
+    for p in PEOPLE:
+        check("read phone_index", p, get(p, "phone_index/+60111111111"), False)
+        check("list phone_index", p, list_all(p, "phone_index"), False)
+        check("write phone_index", p, write(p, "phone_index/+60111111111", {"uid": "mallory"}, "update"), False)
     for coll in ("system_state", "blocked_numbers", "intercepted_calls", "investigator_requests",
                  "access_requests", "reports", "anything_else"):
         for p in PEOPLE:

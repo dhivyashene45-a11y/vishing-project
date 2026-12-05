@@ -185,7 +185,7 @@ class _CallHistoryScreenState extends State<CallHistoryScreen> {
                                       ),
                                       const SizedBox(height: 4),
                                       Text(
-                                        "${report.label} • $contactType",
+                                        "${report.label} • ${report.numberVerified == null ? contactType : report.numberVerified! ? 'In-app, verified number' : 'In-app, not verified'}",
                                         style: TextStyle(
                                           color: color,
                                           fontSize: 12,

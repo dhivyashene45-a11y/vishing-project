@@ -25,8 +25,9 @@ COLUMNS = ["call_id", "label", "source_id", "tool", "voice", "scenario", "langua
 _lock = threading.Lock()
 
 
-def allowed_callers() -> set:
-    return {u.strip() for u in os.environ.get("EVAL_CALLER_UIDS", "").split(",") if u.strip()}
+def recording_enabled() -> bool:
+    """Server switch for labelled calls. On unless EVAL_RECORDING=off in backend/.env."""
+    return os.environ.get("EVAL_RECORDING", "on").lower() != "off"
 
 
 def clip(file_name: str) -> dict | None:

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../services/voip/voip_api.dart';
 import '../../services/voip/voip_call.dart';
 import '../../services/voip/voip_detector.dart';
 import '../../theme/app_theme.dart';
@@ -14,6 +15,61 @@ class InCallScreen extends StatefulWidget {
 class _InCallScreenState extends State<InCallScreen> {
   VoipCall get call => widget.call;
   bool _leaving = false;
+  bool _reported = false;
+
+  Future<void> _report() async {
+    try {
+      await VoipApi.report(call.peerNumber, 'Reported after an in-app call');
+      if (mounted) setState(() => _reported = true);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', ''))));
+      }
+    }
+  }
+
+  Widget _badge(bool verified) => Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(verified ? Icons.verified : Icons.help_outline,
+              size: 16, color: verified ? AppTheme.success : AppTheme.warning),
+          const SizedBox(width: 4),
+          Text(verified ? 'Verified number' : 'Not verified',
+              style: TextStyle(
+                  color: verified ? AppTheme.success : AppTheme.warning)),
+        ]),
+      );
+
+  /// Module 1: pre-call risk of the caller's number.
+  Widget _precheck() {
+    final p = call.precheck;
+    if (p == null) {
+      return const Padding(
+          padding: EdgeInsets.only(top: 12),
+          child: Text('Checking the number...', style: AppTheme.bodySmall));
+    }
+    final level = p['level'] as String;
+    final color = switch (level) {
+      'high' => AppTheme.highRisk,
+      'medium' => AppTheme.mediumRisk,
+      'low' => AppTheme.lowRisk,
+      _ => Colors.grey,
+    };
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+          border: Border.all(color: color),
+          borderRadius: BorderRadius.circular(12)),
+      child: Column(children: [
+        Text('Number risk: ${level.toUpperCase()}',
+            style: TextStyle(color: color, fontWeight: FontWeight.bold)),
+        for (final r in (p['reasons'] as List).cast<String>())
+          Text(r, style: AppTheme.bodySmall, textAlign: TextAlign.center),
+      ]),
+    );
+  }
 
   @override
   void initState() {
@@ -24,7 +80,8 @@ class _InCallScreenState extends State<InCallScreen> {
   void _onChange() {
     if (!mounted) return;
     setState(() {});
-    if (call.phase == CallPhase.ended && !_leaving) {
+    // Calls that were never answered close by themselves; answered calls offer "Report".
+    if (call.phase == CallPhase.ended && !_leaving && call.seconds == 0) {
       _leaving = true;
       Future.delayed(const Duration(seconds: 2), () {
         if (mounted) Navigator.of(context).pop();
@@ -117,9 +174,15 @@ class _InCallScreenState extends State<InCallScreen> {
               const Spacer(),
               const Icon(Icons.account_circle, size: 96, color: Colors.white24),
               const SizedBox(height: 12),
-              Text(call.peerEmail,
+              if (call.contactName.isNotEmpty)
+                Text(call.contactName,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white, fontSize: 22)),
+              Text(call.peerNumber,
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.white, fontSize: 20)),
+              _badge(call.numberVerified),
+              if (!call.isCaller) _precheck(),
               const SizedBox(height: 8),
               Text(_status, style: const TextStyle(color: Colors.white70)),
               if (call.sampleName != null)
@@ -148,6 +211,17 @@ class _InCallScreenState extends State<InCallScreen> {
                       style: AppTheme.bodySmall),
                 ),
               const Spacer(),
+              if (call.phase == CallPhase.ended && call.seconds > 0)
+                Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+                  OutlinedButton.icon(
+                    onPressed: _reported ? null : _report,
+                    icon: const Icon(Icons.flag_outlined),
+                    label: Text(_reported ? 'Reported' : 'Report this number'),
+                  ),
+                  FilledButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('Close')),
+                ]),
               if (call.phase != CallPhase.ended)
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
