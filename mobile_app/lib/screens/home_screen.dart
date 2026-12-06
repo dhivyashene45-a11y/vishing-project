@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../services/vishing_task_handler.dart';
+import '../services/voip/voip_batch.dart';
 import '../services/voip/voip_call.dart';
 import '../theme/app_theme.dart';
 import 'forensic_report_screen.dart'; // Reports tab
@@ -59,6 +60,12 @@ class _HomeScreenState extends State<HomeScreen> {
       final call = VoipCall.incoming(doc.id, doc.data());
       Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => InCallScreen(call: call)));
+      // Batch receiver screen open: simulated calls are answered without a tap.
+      if (BatchReceiver.armed && doc.data()['simulated'] == true) {
+        call.autoAccept();
+      } else if (doc.data()['simulated'] == true) {
+        debugPrint('[VS] simulated call rings: "Receive batch calls" is off, answer by hand');
+      }
       break;
     }
   }

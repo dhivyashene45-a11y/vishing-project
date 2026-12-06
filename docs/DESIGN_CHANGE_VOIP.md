@@ -1,6 +1,6 @@
 # Design change: protected in-app (VoIP) calls
 
-Status: implemented, not yet verified on two phones with real speakers. Results below are from offline tests
+Status: implemented; one real two-phone call made (section 6). Model v4 for the VoIP channel in preparation. Results below are from offline tests
 and one real two-phone call; numbers that still need real call recordings are marked as open.
 
 ## 1. Why the design changed
@@ -135,8 +135,52 @@ Because of this, VoIP currently shows **"Uncertain / not calibrated"** and raise
 Windows quieter than RMS 0.002 are no longer scored, because the model scales every window to the same loudness
 and turns near-silence into noise that looks like AI.
 
-**Open:** the VoIP threshold is set only after labelled in-app calls are recorded (Recording checklist:
-20 real + 20 AI for dev, a different 20 + 20 for test, people and TTS tools not shared between the groups).
+### Real two-phone call, both sides human (5 Dec 2026)
+
+`analyze_voip_wav.py` on the audio phone B received (59 s), against 10 clean real dataset clips:
+
+| Measure | Received call | Clean real speech |
+|---|---|---|
+| Speech level (median of speech frames) | -45 dBFS | -18 dBFS |
+| Speech-to-noise-floor range | 26 dB | 48 dB |
+| Energy 0.3-1 kHz / 2-6 kHz (louder frames) | 31% / 32% | 51% / 4% |
+| Per-second level spread | 5.5 dB | 2.7 dB |
+| Exact digital silence | 0.2% of frames | 7% |
+
+The current model gave +3 to +8 log-odds (AI) on windows of muffled speech (energy mostly below 1 kHz)
+and -5 to -7 on windows that were mostly 2-6 kHz noise between words; correlation between the
+2-6 kHz share and the score: -0.80. So the model reacts to the channel (level, bandwidth, noise floor),
+not to real vs AI. A codec-only test (Opus, section above) moved real voices less than this.
+There are no signs of hard noise gating (almost no digital silence); the level spread does not look like
+strong gain control either. Remote audio is read per user before mixing, and the app never changes any
+playback volume (Agora default 100; the phone's volume keys act after the app), so the low level comes
+from the sending phone (microphone path and Agora 3A).
+
+**Agora settings** (same for live and simulated calls since 6 Dec 2026): default audio profile
+(Android: 32 kHz voice, up to 18 kbps), default scenario, AI noise suppression off, standard echo
+cancellation / noise suppression / gain control on. The simulated caller now sends its audio through a
+custom audio track with `enableAudioProcessing: true`, so test audio passes the same 3A as a microphone
+(before, `startAudioMixing` added the file after that processing).
+
+### Changes after the call (6 Dec 2026)
+
+- **Network vs microphone:** both phones log Agora's remote audio stats every 2 s (frame loss %, frozen
+  rate, MOS, jitter buffer and network delay, quality). The phone sends them to the backend with the audio;
+  call logs keep a summary, and batch clips keep the loss and MOS seen while each clip was received.
+- **Own microphone:** the caller's screen shows their microphone level. If their voice stays quiet
+  (median Agora level below 40 of 255 over about 3 s of speech - a first guess, checked in the logs), it shows
+  "Your voice is very quiet - hold the phone closer" and raises the recording gain once to 200 (about +6 dB;
+  Agora limits clipping).
+- **Poor audio is not evidence:** besides quiet audio (RMS < 0.002), an update is skipped when the 6 s buffer
+  has less than 12 dB between loud and quiet frames (speech hardly above the noise) or Agora reports more
+  than 5% frame loss. The 5 Dec call stays at 24-38 dB, so this gate would not have removed it: its
+  problem was quiet, muffled speech, which only a model trained on this channel can handle.
+- **Alert rule:** the median of the whole call so far, after at least 20 s of good speech, instead of two
+  smoothed 6 s updates in a row (that rule alerted on 43% of clean real clips).
+- **Batch clips** skip the phone microphone, so training also applies the quiet/muffled augmentation to them
+  (`--aug-low-agora`). Live human calls stay the final test.
+
+**Open:** VoIP threshold and model v4, from labelled audio received through Agora (section 8).
 
 ## 7. Limitations
 
@@ -148,12 +192,42 @@ and turns near-silence into noise that looks like AI.
 - A number report is a signal, not proof; reports can be misused, so one user counts once per number.
 - Speaker mode (SIM calls) gives no AI verdict.
 
-## 8. Evaluation procedure
+## 8. Data collection and evaluation procedure
 
-1. Install the debug build (or turn on Developer mode) on both phones.
-2. On phone A open Call → Recording checklist. For each call choose real or AI, dev or test, the speaker ID
-   or the TTS clip, tick consent, and call phone B by number. Talk or play for at least 40 s.
-3. The backend saves the caller's voice as phone B received it, with the label, in `backend/data/voip_eval/`
-   (`manifest.csv` has label, tool, voice, scenario, language, group, alert time, peak risk).
-4. Choose the VoIP threshold on the dev calls only; report accuracy, false alarms on real voices, missed AI
-   voices and time to alert on the test calls only, per TTS tool.
+### 8.1 Automated collection (Simulated caller, batch mode)
+
+`voip_batch_pool.py` builds 835 labelled clips of about 40 s, one speaker or one AI tool each, scaled to the
+same level (-23 dBFS):
+
+| Group | Real | AI | Sources | Call time |
+|---|---|---|---|---|
+| train | 304 | 317 | ASVspoof 2021 LA v3-train speakers (54 / 51), FoR training (250 / 250), gTTS (16) | 7.4 h |
+| dev | 52 | 64 | ASVspoof v3-dev speakers (12 / 12), FoR validation (40 / 40), Windows SAPI + unknown TTS (12) | 1.4 h |
+| test | 37 | 61 | ASVspoof v3-test speakers (15 / 15), FoR testing (22 / 22), edge-tts (24, test only) | 1.2 h |
+
+No ASVspoof speaker and no TTS tool is in two groups (checked when the pool is built). FoR does not name
+its speakers, so its folders may share speakers. About a third of the clean ASVspoof eval files fail to
+decode on this machine; they are left out.
+
+Phone A (Call → Simulated caller - batch → send) calls phone B again and again. In each call it plays up to
+40 clips with 2 s silence between them and sends "clip i starts / ends" markers on an Agora data stream that
+is synchronised with the audio. Phone B (same screen → receive) answers by itself, cuts its received audio at
+the markers, drops the first second, and uploads each clip. The server knows which clip had which index,
+so the label never comes from a phone. Saved in `backend/data/voip_batch/received/` and `received.csv`
+(label, source, speaker/tool, group, call, received length and level, SHA-256).
+
+### 8.2 Live human calls (final evaluation only)
+
+Recording checklist: phone A chooses real or AI, dev or test, the speaker ID and, for real calls, the speaker
+on phone B. With both consents, both directions are saved (`direction` = caller_voice / callee_voice).
+These calls are not used for training.
+
+### 8.3 Model v4 and threshold
+
+1. `make_v4_splits.py`: v3 train + Agora train clips (train); Agora dev and test clips in 4 s windows.
+2. Fine-tune from v3 with Opus and low-level augmentation on dataset audio (`--aug-opus`, `--aug-low`);
+   audio received through Agora gets no simulated codec, but gets the quiet/muffled augmentation
+   (`--aug-low-agora`) because it skipped the phone microphone. v3 is kept unchanged.
+3. `evaluate_voip.py`: call score = median window log-odds; threshold from dev calls only; test: false
+   alarms on real calls, AI detected, AUC, EER (95% CIs), live alert rule, per source and tool.
+   The same script on v3 gives the comparison.

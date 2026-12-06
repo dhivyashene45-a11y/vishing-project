@@ -7,6 +7,7 @@ import '../../theme/app_theme.dart';
 import '../../utils/dev_mode.dart';
 import '../../utils/phone_format.dart';
 import 'number_field.dart';
+import 'batch_screen.dart';
 import 'eval_screen.dart';
 import 'in_call_screen.dart';
 import 'voip_consent.dart';
@@ -122,6 +123,16 @@ class _VoipHomeScreenState extends State<VoipHomeScreen> {
                 style: TextStyle(color: Colors.white)),
             onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const EvalScreen())),
+          ),
+          ListTile(
+            leading: const Icon(Icons.queue_music, color: Colors.white54),
+            title: const Text('Simulated caller - batch',
+                style: TextStyle(color: Colors.white)),
+            subtitle: const Text(
+                'Many labelled clips through Agora (phone A sends, phone B receives)',
+                style: AppTheme.bodySmall),
+            onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const BatchScreen())),
           ),
           SwitchListTile(
             title: const Text('Simulated AI caller',

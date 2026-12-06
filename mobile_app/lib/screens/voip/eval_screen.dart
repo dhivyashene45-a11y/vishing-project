@@ -20,6 +20,8 @@ class EvalScreen extends StatefulWidget {
 class _EvalScreenState extends State<EvalScreen> {
   final _number = TextEditingController();
   final _source = TextEditingController();
+  final _peer = TextEditingController();
+  bool _peerConsent = false;
   bool _ai = false;
   String _group = 'dev';
   bool _consent = false;
@@ -76,6 +78,9 @@ class _EvalScreenState extends State<EvalScreen> {
           : 'Choose a clip.';
     }
     if (!_consent) return 'Tick the permission box.';
+    if (!_ai && _peer.text.trim().isNotEmpty && !_peerConsent) {
+      return 'Tick the permission box for the person on phone B, or clear their ID.';
+    }
     return null;
   }
 
@@ -106,6 +111,8 @@ class _EvalScreenState extends State<EvalScreen> {
           'fileName': sample?.name ?? '',
           'group': _group,
           'consent': _consent,
+          if (!_ai && _peerConsent) 'peerSourceId': _peer.text.trim(),
+          if (!_ai && _peerConsent) 'peerConsent': true,
         }),
       );
       if (!mounted) {
@@ -116,7 +123,10 @@ class _EvalScreenState extends State<EvalScreen> {
           .push(MaterialPageRoute(builder: (_) => InCallScreen(call: call)));
       // The other phone saves the result when the call ends.
       await Future.delayed(const Duration(seconds: 3));
-      if (!_ai) _consent = false; // ask again for the next person
+      if (!_ai) {
+        _consent = false; // ask again for the next people
+        _peerConsent = false;
+      }
       await _refresh();
     } catch (e) {
       if (mounted) setState(() => _message = _clean(e));
@@ -136,6 +146,7 @@ class _EvalScreenState extends State<EvalScreen> {
   void dispose() {
     _number.dispose();
     _source.dispose();
+    _peer.dispose();
     super.dispose();
   }
 
@@ -243,6 +254,20 @@ class _EvalScreenState extends State<EvalScreen> {
             ],
             onChanged: (v) => setState(() => _clip = v),
           ),
+        if (!_ai) ...[
+          const SizedBox(height: 8),
+          TextField(
+              controller: _peer,
+              style: white,
+              decoration: box('Speaker on phone B, e.g. S02 (optional)')),
+          CheckboxListTile(
+            value: _peerConsent,
+            onChanged: (v) => setState(() => _peerConsent = v ?? false),
+            title: const Text(
+                'The person on phone B agreed too (their voice is saved as a second real sample)',
+                style: white),
+          ),
+        ],
         if (_ai && _clip != null)
           Text('Tool: ${_clip!.tool}. The tool and group come from the clip list.',
               style: AppTheme.bodySmall),

@@ -47,7 +47,7 @@ class WebSocketService {
           _reconnectAttempts = 0;
           try {
             final decoded = message is String ? jsonDecode(message) : message;
-            if (decoded is Map) {
+            if (decoded is Map && !_messageController.isClosed) {
               _messageController.add(Map<String, dynamic>.from(decoded));
             }
           } catch (e) {
@@ -57,15 +57,16 @@ class WebSocketService {
           }
         },
         onError: (error) {
-          if (kDebugMode) {
-            debugPrint('WebSocket error: $error');
-          }
+          debugPrint('[VS] detect socket error: $error');
           _isConnected = false;
           _attemptReconnect(serverHost);
         },
         onDone: () {
           _isConnected = false;
           if (!_closedByUser) {
+            debugPrint('[VS] detect socket closed by the server or network: '
+                'code=${_channel?.closeCode} reason=${_channel?.closeReason}; '
+                'reconnect attempt ${_reconnectAttempts + 1}');
             _attemptReconnect(serverHost);
           }
         },
@@ -83,6 +84,13 @@ class WebSocketService {
   void sendAudio(Uint8List audioChunk) {
     if (_channel != null && _isConnected) {
       _channel!.sink.add(audioChunk);
+    }
+  }
+
+  /// A JSON control message, e.g. Agora network stats.
+  void sendText(String text) {
+    if (_channel != null && _isConnected) {
+      _channel!.sink.add(text);
     }
   }
 

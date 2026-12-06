@@ -216,7 +216,7 @@ def wilson(k, n):
 
 def rate(k, n):
     lo, hi = wilson(k, n)
-    return f"{k}/{n} = {100 * k / n:.0f}% ({100 * lo:.0f}-{100 * hi:.0f}%)" if n else "-"
+    return f"{k}/{n} = {100 * k / n:.0f}% ({100 * max(lo, 0.0):.0f}-{100 * min(hi, 1.0):.0f}%)" if n else "-"
 
 
 def prob(lo):

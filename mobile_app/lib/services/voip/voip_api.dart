@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 import '../../config/app_config.dart';
@@ -85,4 +86,67 @@ class VoipApi {
   static Future<Map<String, dynamic>> finish(String callId,
           {String contactName = ''}) =>
       _post('calls/$callId/finish', {'contactName': contactName});
+  // ------------------------------------------------------------- simulated caller, batch mode
+  static Future<Map<String, dynamic>> batchStart(
+          String callId, String group, int count) =>
+      _post('batch/start', {'callId': callId, 'group': group, 'count': count});
+
+  static Uri _batchUri(String path) =>
+      Uri.parse('${AppConfig.backendBaseUrl}/api/v1/voip/batch/$path');
+
+  /// The clip as a WAV file (16 kHz mono).
+  static Future<Uint8List> batchClip(String batchId, int index) async {
+    final response = await http.get(_batchUri('$batchId/clips/$index'),
+        headers: {'Authorization': 'Bearer ${await idToken()}'}).timeout(
+        const Duration(seconds: 30));
+    if (response.statusCode != 200) {
+      throw Exception('Clip ${index + 1} could not be downloaded '
+          '(${response.statusCode}).');
+    }
+    return response.bodyBytes;
+  }
+
+  /// What this phone received for one clip: 16-bit PCM, 16 kHz, mono.
+  static Future<Map<String, dynamic>> batchUpload(
+      String batchId, int index, Uint8List pcm,
+      [Map<String, String> network = const {}]) async {
+    final response = await http
+        .post(
+            _batchUri('$batchId/clips/$index')
+                .replace(queryParameters: network.isEmpty ? null : network),
+            headers: {
+              'Content-Type': 'application/octet-stream',
+              'Authorization': 'Bearer ${await idToken()}',
+            },
+            body: pcm)
+        .timeout(const Duration(seconds: 60));
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    if (response.statusCode != 200) {
+      throw Exception(data['detail'] ?? 'Server error ${response.statusCode}');
+    }
+    return data;
+  }
+
+  /// How many clips of this batch phone B has uploaded.
+  static Future<Map<String, dynamic>> batchStatus(String batchId) async {
+    final response = await http.get(_batchUri('$batchId/status'),
+        headers: {'Authorization': 'Bearer ${await idToken()}'}).timeout(
+        const Duration(seconds: 15));
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    if (response.statusCode != 200) {
+      throw Exception(data['detail'] ?? 'Server error');
+    }
+    return data;
+  }
+
+  static Future<Map<String, dynamic>> batchProgress() async {
+    final response = await http.get(_batchUri('progress'),
+        headers: {'Authorization': 'Bearer ${await idToken()}'}).timeout(
+        const Duration(seconds: 15));
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    if (response.statusCode != 200) {
+      throw Exception(data['detail'] ?? 'Server error');
+    }
+    return data;
+  }
 }

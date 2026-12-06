@@ -104,6 +104,40 @@ def telephone_channel(x, rng):
     return resample_poly(y, 2, 1).astype(np.float32)[: len(x)]
 
 
+def opus_channel(x, rng):
+    """Opus encode/decode (libsndfile) at about 12-32 kbps, like a VoIP call."""
+    import io
+    level = float(rng.uniform(0.88, 0.97))           # higher = smaller file = lower bitrate
+    buf = io.BytesIO()
+    try:
+        sf.write(buf, np.clip(x, -1, 1), SR, format="OGG", subtype="OPUS", compression_level=level)
+        buf.seek(0)
+        y = sf.read(buf, dtype="float32")[0]
+    except Exception:
+        return x
+    return repeat_pad(y, len(x)).astype(np.float32)
+
+
+_SOS_LP = {fc: butter(6, fc, btype="lowpass", fs=SR, output="sos") for fc in (3400, 4000, 5000, 6000, 7000)}
+
+
+def low_level_channel(x, rng):
+    """Like the received call audio: quiet speech (-50..-25 dBFS) over a noise floor (-80..-60 dBFS),
+    often muffled (low-pass 3.4-7 kHz). The model scales every window, so this mainly lowers the
+    speech-to-noise range, which was 26 dB in the real call instead of about 48 dB."""
+    if rng.random() < 0.5:
+        x = sosfilt(_SOS_LP[int(rng.choice(list(_SOS_LP)))], x).astype(np.float32)
+    rms = np.sqrt((x ** 2).mean()) + 1e-9
+    x = x * (10 ** (rng.uniform(-50, -25) / 20) / rms)
+    floor = 10 ** (rng.uniform(-80, -60) / 20)
+    noise = rng.standard_normal(len(x)).astype(np.float32)
+    if rng.random() < 0.5:                                # pinkish noise, like a phone microphone
+        noise = np.cumsum(noise)
+        noise = noise - np.convolve(noise, np.ones(64) / 64, "same")
+        noise /= np.sqrt((noise ** 2).mean()) + 1e-9
+    return (x + floor * noise).astype(np.float32)
+
+
 def add_noise(x, rng, snr_lo=10, snr_hi=40):
     snr = rng.uniform(snr_lo, snr_hi)
     p = (x ** 2).mean() + 1e-12
@@ -124,10 +158,18 @@ def read_rows(path):
     return out
 
 
+# Audio that already went through a real channel (Agora) gets no simulated codec on top.
+# The batch clips were injected digitally and skipped the phone microphone, so they can still get
+# the quiet / muffled augmentation (--aug-low-agora) to look like a live call held at the ear.
+REAL_CHANNEL_SOURCES = {"AgoraVoIP"}
+
+
 class SpoofDataset(Dataset):
-    def __init__(self, rows, seconds, train, aug_tel=0.5, aug_noise=0.3, trim_db=35.0, seed=0):
+    def __init__(self, rows, seconds, train, aug_tel=0.5, aug_noise=0.3, trim_db=35.0, seed=0,
+                 aug_opus=0.0, aug_low=0.0, aug_low_agora=0.0):
         self.rows, self.n, self.train = rows, int(seconds * SR), train
         self.aug_tel, self.aug_noise, self.trim_db = aug_tel, aug_noise, trim_db
+        self.aug_opus, self.aug_low, self.aug_low_agora = aug_opus, aug_low, aug_low_agora
         self.seed = seed
 
     def __len__(self):
@@ -138,6 +180,8 @@ class SpoofDataset(Dataset):
         rng = np.random.default_rng() if self.train else np.random.default_rng(self.seed + i)
         try:
             x = load_audio(r["_path"])
+            if r.get("start_s"):                        # a window of a longer file (dev/test)
+                x = x[int(float(r["start_s"]) * SR):int(float(r["end_s"]) * SR)]
         except Exception:
             x = np.zeros(self.n, dtype=np.float32) + 1e-4 * rng.standard_normal(self.n).astype(np.float32)
         if self.trim_db > 0:
@@ -146,8 +190,15 @@ class SpoofDataset(Dataset):
             s = rng.integers(0, len(x) - self.n + 1)
             x = x[s:s + self.n]
         x = repeat_pad(x, self.n)
-        if self.train:
-            if rng.random() < self.aug_tel:
+        if self.train and r.get("source") in REAL_CHANNEL_SOURCES:
+            if rng.random() < self.aug_low_agora:
+                x = low_level_channel(x, rng)
+        elif self.train:
+            if rng.random() < self.aug_low:
+                x = low_level_channel(x, rng)
+            if rng.random() < self.aug_opus:
+                x = opus_channel(x, rng)
+            elif rng.random() < self.aug_tel:
                 x = telephone_channel(x, rng)
             if rng.random() < self.aug_noise:
                 x = add_noise(x, rng)
@@ -234,6 +285,10 @@ def main():
                     help="optionally train only the head for N steps first")
     ap.add_argument("--aug-telephone", type=float, default=0.5)
     ap.add_argument("--aug-noise", type=float, default=0.3)
+    ap.add_argument("--aug-opus", type=float, default=0.0, help="v4: Opus codec on dataset audio")
+    ap.add_argument("--aug-low", type=float, default=0.0, help="v4: quiet, muffled speech over a noise floor")
+    ap.add_argument("--aug-low-agora", type=float, default=0.0,
+                    help="v4: the same on Agora batch clips (injected digitally, no phone microphone)")
     ap.add_argument("--trim-db", type=float, default=35.0, help="0 disables silence trimming")
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--seed", type=int, default=42)
@@ -260,7 +315,8 @@ def main():
     # Balanced sampler: each class drawn with equal probability.
     w = np.array([1.0 / n_tr[r["_y"]] for r in tr_rows])
     sampler = WeightedRandomSampler(torch.tensor(w, dtype=torch.double), num_samples=len(tr_rows), replacement=True)
-    tr_ds = SpoofDataset(tr_rows, a.seconds, True, a.aug_telephone, a.aug_noise, a.trim_db)
+    tr_ds = SpoofDataset(tr_rows, a.seconds, True, a.aug_telephone, a.aug_noise, a.trim_db,
+                         aug_opus=a.aug_opus, aug_low=a.aug_low, aug_low_agora=a.aug_low_agora)
     dv_ds = SpoofDataset(dv_rows, a.seconds, False, trim_db=a.trim_db)
     pin = device.type == "cuda"
     tr_dl = DataLoader(tr_ds, batch_size=a.batch_size, sampler=sampler, num_workers=a.workers,

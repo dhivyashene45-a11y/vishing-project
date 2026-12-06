@@ -31,13 +31,15 @@ class MainActivity : FlutterActivity() {
     private var pendingBlockedNumber: String? = null
     private var ringtone: Ringtone? = null
     private var proximityLock: PowerManager.WakeLock? = null
+    /** Batch screens (simulated caller) keep the screen on between calls too. */
+    private var keepScreenOn = false
 
     /** In-app calls: keep the app awake, and turn the screen off near the ear. */
-    private fun setCallMode(on: Boolean) {
+    private fun setCallMode(on: Boolean, proximity: Boolean = true) {
         if (on) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             val power = getSystemService(Context.POWER_SERVICE) as PowerManager
-            if (proximityLock == null &&
+            if (proximity && proximityLock == null &&
                 power.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)
             ) {
                 proximityLock = power.newWakeLock(
@@ -45,7 +47,7 @@ class MainActivity : FlutterActivity() {
                 ).apply { acquire(2 * 60 * 60 * 1000L) }
             }
         } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (!keepScreenOn) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             proximityLock?.let { if (it.isHeld) it.release() }
             proximityLock = null
         }
@@ -201,7 +203,14 @@ class MainActivity : FlutterActivity() {
                 )
             }
             "setCallMode" -> {
-                setCallMode((arguments as? Map<*, *>)?.get("on") == true)
+                val args = arguments as? Map<*, *>
+                setCallMode(args?.get("on") == true, args?.get("proximity") != false)
+                result.success(null)
+            }
+            "keepScreenOn" -> {
+                keepScreenOn = (arguments as? Map<*, *>)?.get("on") == true
+                if (keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 result.success(null)
             }
             "setRinging" -> {
