@@ -29,33 +29,67 @@ function checkInvestigatorAuth() {
  * Asks the backend to check an investigator's email and password.
  * If the backend cannot be reached, nobody is logged in.
  */
-function investigatorLogin(string $email, string $password, string $code = ''): array {
-    $ch = curl_init(BACKEND_API_URL . '/api/v1/investigator/login');
+/** POST JSON to a login endpoint (no session token yet). Returns [HTTP status, decoded body]. */
+function loginRequest(string $path, array $payload): array {
+    $ch = curl_init(BACKEND_API_URL . '/api/v1/' . $path);
     curl_setopt_array($ch, [
         CURLOPT_POST           => true,
-        CURLOPT_POSTFIELDS     => json_encode(['email' => $email, 'password' => $password, 'code' => $code]),
+        CURLOPT_POSTFIELDS     => json_encode($payload),
         CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_TIMEOUT        => 15,
+        CURLOPT_TIMEOUT        => 30,      // the email step waits for the mail server
     ]);
     $body = curl_exec($ch);
-    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    return [$status, is_string($body) ? json_decode($body, true) : null];
+}
 
-    $json = is_string($body) ? json_decode($body, true) : null;
-    if ($code === 200 && !empty($json['idToken'])) {
+/**
+ * Result of a login step:
+ *   ok => true                    logged in (email, idToken, expiresIn)
+ *   ok => false, challenge => ... password accepted, an emailed code is needed (INVESTIGATOR_MFA=email)
+ *   ok => false, message => ...   refused
+ */
+function loginResult(int $status, ?array $json): array {
+    if ($status === 200 && !empty($json['idToken'])) {
         return ['ok' => true, 'email' => $json['email'], 'idToken' => $json['idToken'],
                 'expiresIn' => (int)$json['expiresIn']];
     }
-    if ($code === 0) {
+    if ($status === 200 && ($json['mfa'] ?? '') === 'email' && !empty($json['challenge'])) {
+        return ['ok' => false, 'challenge' => (string)$json['challenge'],
+                'sentTo' => (string)($json['sentTo'] ?? ''), 'expiresIn' => (int)($json['expiresIn'] ?? 300)];
+    }
+    if ($status === 0) {
         return ['ok' => false, 'message' => 'Login server is not reachable. Start the backend and try again.'];
     }
-    if ($code === 503) {
-        return ['ok' => false, 'message' => 'Investigator login is not ready on the backend (see backend/.env.example).'];
-    }
-    if (in_array($code, [401, 403, 429], true) && !empty($json['detail']) && is_string($json['detail'])) {
+    if (!empty($json['detail']) && is_string($json['detail']) && in_array($status, [400, 401, 403, 429, 502, 503], true)) {
         return ['ok' => false, 'message' => $json['detail']];
     }
+    if ($status === 503) {
+        return ['ok' => false, 'message' => 'Investigator login is not ready on the backend (see backend/.env.example).'];
+    }
     return ['ok' => false, 'message' => 'Invalid credentials or unauthorized investigator account.'];
+}
+
+function investigatorLogin(string $email, string $password, string $code = ''): array {
+    [$status, $json] = loginRequest('investigator/login', ['email' => $email, 'password' => $password, 'code' => $code]);
+    return loginResult($status, $json);
+}
+
+/** Second step of INVESTIGATOR_MFA=email. */
+function investigatorEmailCode(string $challenge, string $code): array {
+    [$status, $json] = loginRequest('investigator/login/email-code', ['challenge' => $challenge, 'code' => $code]);
+    return loginResult($status, $json);
+}
+
+/** off, totp or email (which second factor the login page asks for); totp if the backend is unreachable. */
+function investigatorMfaMode(): string {
+    $ch = curl_init(BACKEND_API_URL . '/api/v1/investigator/mfa-mode');
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 5]);
+    $body = curl_exec($ch);
+    $json = is_string($body) ? json_decode($body, true) : null;
+    $mode = is_array($json) ? ($json['mode'] ?? '') : '';
+    return in_array($mode, ['off', 'totp', 'email'], true) ? $mode : 'totp';
 }
 
 // =========================================================================

@@ -1,6 +1,6 @@
 """
-Investigator dashboard API. Passwords are checked by Firebase Auth, the second factor (TOTP) and
-the session by app.core.investigator_session. Every call checks the investigator role on the
+Investigator dashboard API. Passwords are checked by Firebase Auth, the second factor (authenticator
+or emailed code, INVESTIGATOR_MFA) and the session by app.core.investigator_session. Every call checks the investigator role on the
 server (UID list in .env). Evidence, custody, audit and consent records are append-only; there
 is no delete endpoint.
 """
@@ -24,6 +24,7 @@ from ...core.firebase import current_investigator, get_db, investigator_uids
 from ...core.timeutil import to_utc, utc_iso, utc_now
 from ...models.wav2vec2_model import BACKEND_DIR, get_shared_detector
 from ...services import forensics as fx
+from ...services import mailer
 from ...services.call_logs import to_row, user_call_logs
 
 router = APIRouter()
@@ -33,7 +34,18 @@ SIGN_IN_URL = "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPass
 class LoginRequest(BaseModel):
     email: str
     password: str
-    code: str = ""          # 6-digit authenticator code
+    code: str = ""          # 6-digit authenticator code (INVESTIGATOR_MFA=totp)
+
+
+class EmailCodeRequest(BaseModel):
+    challenge: str = Field(max_length=2000)
+    code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+@router.get("/investigator/mfa-mode")
+def investigator_mfa_mode():
+    """Which second factor the login page should ask for (off, totp or email). Not a secret."""
+    return {"mode": sess.mfa_mode()}
 
 
 @router.post("/investigator/login")
@@ -58,7 +70,10 @@ def investigator_login(req: LoginRequest):
         fx.audit(db, who, "login", detail="MFA off")
         return {"email": data["email"], "idToken": data["idToken"], "expiresIn": int(data["expiresIn"])}
     if sess.too_many_fails(who["uid"]):
+        fx.audit(db, who, "login failed", detail="locked: too many wrong codes")
         raise HTTPException(status_code=429, detail="Too many wrong codes. Wait 15 minutes.")
+    if sess.mfa_mode() == "email":
+        return _send_login_code(db, who)
     if not req.code:
         raise HTTPException(status_code=401, detail="Enter the 6-digit code from your authenticator app.")
     problem = sess.verify_code(db, who["uid"], req.code)
@@ -72,6 +87,53 @@ def investigator_login(req: LoginRequest):
     token, seconds = sess.issue(who["uid"], who["email"])
     fx.audit(db, who, "login", detail="password + authenticator code")
     return {"email": data["email"], "idToken": token, "expiresIn": seconds}
+
+
+def _send_login_code(db, who: dict) -> dict:
+    """Password is right: email a 6-digit code to INVESTIGATOR_EMAIL. No session yet."""
+    to = sess.investigator_email()
+    if not mailer.mail_ready():
+        raise HTTPException(status_code=503, detail="Email login codes need SMTP_USER and SMTP_PASSWORD "
+                                                    "in backend/.env.")
+    try:
+        challenge = sess.send_email_code(db, who["uid"], who["email"], to)
+    except sess.EmailCodeError as exc:
+        if str(exc) == "wait":
+            raise HTTPException(status_code=429, detail="A code was sent less than a minute ago. "
+                                                        "Use that code, or wait a minute and log in again.")
+        fx.audit(db, who, "login code not sent", detail=f"email to {to} failed")
+        raise HTTPException(status_code=502, detail="The login code email could not be sent. Check the "
+                                                    "SMTP settings in backend/.env.")
+    fx.audit(db, who, "login code sent", detail=f"email code to {to}")
+    return {"mfa": "email", "challenge": challenge, "sentTo": sess.mask_email(to),
+            "expiresIn": sess.EMAIL_CODE_SECONDS}
+
+
+@router.post("/investigator/login/email-code")
+def investigator_email_code(req: EmailCodeRequest):
+    """Second step of INVESTIGATOR_MFA=email: the challenge from /login plus the emailed code."""
+    if sess.mfa_mode() != "email":
+        raise HTTPException(status_code=400, detail="Email login codes are not switched on.")
+    c = sess.check_challenge(req.challenge)
+    if not c or c.get("uid") not in investigator_uids():
+        raise HTTPException(status_code=401, detail="This login step has expired. Log in again.")
+    db = get_db()
+    who = {"uid": c["uid"], "email": c["email"]}
+    if sess.too_many_fails(who["uid"]):
+        fx.audit(db, who, "login failed", detail="locked: too many wrong codes")
+        raise HTTPException(status_code=429, detail="Too many wrong codes. Wait 15 minutes.")
+    problem = sess.check_email_code(db, who["uid"], c.get("nonce", ""), req.code)
+    if problem:
+        if problem != "expired":
+            sess.failed(who["uid"])
+        fx.audit(db, who, "login failed", detail=f"email code: {problem}")
+        detail = {"expired": "The code has expired or was replaced. Log in again for a new code.",
+                  "too many tries": "Too many wrong tries. Log in again for a new code.",
+                  }.get(problem, "Wrong code. Please try again.")
+        raise HTTPException(status_code=401, detail=detail)
+    token, seconds = sess.issue(who["uid"], who["email"])
+    fx.audit(db, who, "login", detail="password + email code")
+    return {"email": who["email"], "idToken": token, "expiresIn": seconds}
 
 
 @router.post("/investigator/logout")

@@ -189,7 +189,8 @@ def run():
         check("read access_grants/alice", p, get(p, "access_grants/alice"), p == A)
         check("change access_grants/alice", p, write(p, "access_grants/alice", grant("alice@x.org", True), "update"), False)
         check("list all access_grants", p, list_all(p, "access_grants"), False)
-        for coll in ("cases", "evidence", "custody", "audit_log", "consent_events", "investigator_mfa"):
+        for coll in ("cases", "evidence", "custody", "audit_log", "consent_events", "investigator_mfa",
+                     "investigator_email_codes"):
             check(f"read {coll}", p, list_all(p, coll), False)
             check(f"write {coll}", p, write(p, f"{coll}/x", {"a": 1}), False)
     check("turn own sharing on directly", B, write(B, "access_grants/bob", grant("bob@x.org", True)), False)

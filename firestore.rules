@@ -120,7 +120,7 @@ service cloud.firestore {
     }
 
     // Forensic records (cases, case_notes, evidence, custody, audit_log, consent_events,
-    // investigator_decisions, investigator_mfa, forensic_meta) are not listed, so every client
+    // investigator_decisions, investigator_mfa, investigator_email_codes, forensic_meta) are not listed, so every client
     // is denied. Only the backend (Admin SDK) reads and writes them.
   }
 }

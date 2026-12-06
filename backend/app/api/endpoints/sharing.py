@@ -3,20 +3,16 @@ The user's own choice to share call logs with the investigator (consent).
 Set through the backend so every change is kept as an append-only, hashed consent event.
 Turning sharing on needs a verified email; turning it off always works and stops access at once.
 """
-import os
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from ...core.firebase import current_user, get_db
+from ...core.investigator_session import investigator_email
 from ...services import forensics as fx
 from .investigator import _decision
 
 router = APIRouter()
-
-
-def investigator_email() -> str:
-    return os.environ.get("INVESTIGATOR_EMAIL", "investigator@vishingforensics.org").strip().lower()
 
 
 class SharingRequest(BaseModel):
