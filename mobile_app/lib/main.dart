@@ -12,6 +12,7 @@ import 'screens/auth/register_screen.dart';
 import 'screens/auth/permission_request_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/forensic_report_screen.dart';
+import 'utils/dev_mode.dart';
 
 /// Service provider required by CallHistoryScreen (Logs tab)
 class MockApiService {
@@ -21,6 +22,7 @@ class MockApiService {
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
+  await DevMode.isOn(); // always false in release builds
 
   // Initialize foreground task options
   _initForegroundTask();

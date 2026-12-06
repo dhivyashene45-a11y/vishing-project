@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
+import '../config/app_config.dart';
 import '../services/grant_service.dart';
 import '../utils/dev_mode.dart';
 import 'phone_number_screen.dart';
-import 'package:flutter/foundation.dart';
 import '../services/call_stream_processor.dart';
 import '../services/voip/voip_settings.dart';
 import '../theme/app_theme.dart';
@@ -60,11 +60,17 @@ class SettingsScreen extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
-          _buildSection(
-            title: 'Developer',
-            children: const [_DeveloperSwitch()],
+          ValueListenableBuilder<bool>(
+            valueListenable: DevMode.on,
+            builder: (_, on, __) => on
+                ? Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: _buildSection(
+                        title: 'Developer',
+                        children: const [_DeveloperSwitch()]),
+                  )
+                : const SizedBox.shrink(),
           ),
-          const SizedBox(height: 16),
           _buildSection(
             title: 'SIM calls',
             children: const [_OutgoingSwitch()],
@@ -97,6 +103,7 @@ class SettingsScreen extends StatelessWidget {
                   );
                 },
               ),
+              const _VersionTile(),
             ],
           ),
         ],
@@ -130,11 +137,13 @@ class SettingsScreen extends StatelessWidget {
     required String title,
     required List<Widget> children,
   }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
+    // Material (not a coloured Container): ListTiles paint their ink on the nearest Material.
+    return Material(
+      color: AppTheme.surface,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.border),
+        side: const BorderSide(color: AppTheme.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -186,7 +195,7 @@ class SettingsScreen extends StatelessWidget {
   }
 }
 
-/// Turns sharing with the investigator on or off.
+/// Turns sharing with the investigator on or off, and says what the investigator decided.
 class _SharingSwitch extends StatefulWidget {
   const _SharingSwitch();
 
@@ -195,7 +204,9 @@ class _SharingSwitch extends StatefulWidget {
 }
 
 class _SharingSwitchState extends State<_SharingSwitch> {
-  bool? _sharing; // null while loading or saving
+  SharingStatus? _status;
+  bool _busy = true;
+  String _error = '';
 
   @override
   void initState() {
@@ -204,38 +215,86 @@ class _SharingSwitchState extends State<_SharingSwitch> {
   }
 
   Future<void> _load() async {
-    bool sharing = false;
     try {
-      sharing = await GrantService.isSharing();
-    } catch (_) {}
-    if (mounted) setState(() => _sharing = sharing);
+      final s = await GrantService.status();
+      if (mounted) {
+        setState(() {
+          _status = s;
+          _error = '';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error =
+            'Sharing status could not be loaded. Check the connection.');
+      }
+    }
+    if (mounted) setState(() => _busy = false);
   }
 
   Future<void> _change(bool value) async {
-    final before = _sharing;
-    setState(() => _sharing = null);
+    setState(() => _busy = true);
     try {
-      await GrantService.setSharing(value);
-      if (mounted) setState(() => _sharing = value);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _sharing = before);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not save. Please try again.')),
-      );
+      final s = await GrantService.setSharing(value);
+      if (mounted) {
+        setState(() {
+          _status = s;
+          _error = '';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', ''))));
+      }
     }
+    if (mounted) setState(() => _busy = false);
   }
 
   @override
   Widget build(BuildContext context) {
-    return SwitchListTile(
-      title: const Text('Share call logs with the investigator',
-          style: TextStyle(color: AppTheme.textPrimary)),
-      subtitle: const Text('Turn this off to stop sharing at once',
-          style: AppTheme.bodySmall),
-      value: _sharing ?? false,
-      onChanged: _sharing == null ? null : _change,
-    );
+    final s = _status;
+    final color = s == null || !s.granted
+        ? AppTheme.textSecondary
+        : s.decision == 'accepted'
+            ? AppTheme.success
+            : AppTheme.warning;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SwitchListTile(
+        title: const Text('Share my call logs with the investigator',
+            style: TextStyle(color: AppTheme.textPrimary)),
+        subtitle: const Text(
+            'Call logs and detection results only, never audio. Turn it off to stop at once.',
+            style: AppTheme.bodySmall),
+        value: s?.granted ?? false,
+        onChanged: _busy || s == null ? null : _change,
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: Row(children: [
+          Icon(s?.granted == true ? Icons.visibility : Icons.visibility_off,
+              size: 16, color: color),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+                _busy
+                    ? 'Checking...'
+                    : _error.isNotEmpty
+                        ? _error
+                        : 'Status: ${s!.text}',
+                style: TextStyle(
+                    color: _error.isNotEmpty ? AppTheme.warning : color,
+                    fontSize: 13)),
+          ),
+          if (!_busy)
+            IconButton(
+                onPressed: _load,
+                tooltip: 'Refresh',
+                icon: const Icon(Icons.refresh,
+                    size: 18, color: AppTheme.textSecondary)),
+        ]),
+      ),
+    ]);
   }
 }
 
@@ -263,8 +322,8 @@ class _VoiceCheckSwitchState extends State<_VoiceCheckSwitch> {
     return SwitchListTile(
       title: const Text('Check in-app calls for AI voices',
           style: TextStyle(color: AppTheme.textPrimary)),
-      subtitle: const Text('Used from the next call',
-          style: AppTheme.bodySmall),
+      subtitle:
+          const Text('Used from the next call', style: AppTheme.bodySmall),
       value: _on,
       onChanged: (v) async {
         await VoipSettings.setDetectionEnabled(v);
@@ -312,24 +371,9 @@ class _OutgoingSwitchState extends State<_OutgoingSwitch> {
   }
 }
 
-/// Shows the Recording checklist and Simulated AI caller in release builds.
-class _DeveloperSwitch extends StatefulWidget {
+/// Developer mode on/off (shown only after it was unlocked; never in release builds).
+class _DeveloperSwitch extends StatelessWidget {
   const _DeveloperSwitch();
-
-  @override
-  State<_DeveloperSwitch> createState() => _DeveloperSwitchState();
-}
-
-class _DeveloperSwitchState extends State<_DeveloperSwitch> {
-  bool _on = false;
-
-  @override
-  void initState() {
-    super.initState();
-    SharedPreferences.getInstance().then((p) {
-      if (mounted) setState(() => _on = p.getBool(DevMode.key) ?? false);
-    });
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -337,18 +381,55 @@ class _DeveloperSwitchState extends State<_DeveloperSwitch> {
       title: const Text('Developer mode',
           style: TextStyle(color: AppTheme.textPrimary)),
       subtitle: const Text(
-          kDebugMode
-              ? 'Always on in this debug build'
-              : 'Shows the Recording checklist and test tools',
+          'Recording checklist, simulated callers and raw scores. Not in release builds.',
           style: AppTheme.bodySmall),
-      value: kDebugMode || _on,
-      onChanged: kDebugMode
-          ? null
-          : (v) async {
-              final p = await SharedPreferences.getInstance();
-              await p.setBool(DevMode.key, v);
-              if (mounted) setState(() => _on = v);
-            },
+      value: true,
+      onChanged: (v) => DevMode.set(v),
+    );
+  }
+}
+
+/// App version. In debug builds, 7 taps unlock developer mode.
+class _VersionTile extends StatefulWidget {
+  const _VersionTile();
+
+  @override
+  State<_VersionTile> createState() => _VersionTileState();
+}
+
+class _VersionTileState extends State<_VersionTile> {
+  int _taps = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    DevMode.isOn();
+  }
+
+  void _tap() {
+    if (!DevMode.available || DevMode.on.value) return;
+    _taps++;
+    final left = DevMode.tapsToUnlock - _taps;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    if (left <= 0) {
+      DevMode.set(true);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Developer mode is on.')));
+    } else if (_taps >= 3) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          duration: const Duration(milliseconds: 700),
+          content: Text('$left more taps for developer mode')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: const Icon(Icons.info_outline, color: AppTheme.textSecondary),
+      title: const Text('App version',
+          style: TextStyle(color: AppTheme.textPrimary)),
+      subtitle: const Text(AppConfig.appVersion, style: AppTheme.bodySmall),
+      onTap: _tap,
     );
   }
 }

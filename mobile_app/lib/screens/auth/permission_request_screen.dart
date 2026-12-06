@@ -233,13 +233,15 @@ class _PermissionRequestScreenState extends State<PermissionRequestScreen> {
     required IconData icon,
     bool highlight = false,
   }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: highlight
-            ? AppTheme.accent.withValues(alpha: 0.1)
-            : AppTheme.surface,
+    // Material (not a coloured Container): the tile paints its ink on the nearest Material.
+    return Material(
+      color: highlight
+          ? AppTheme.accent.withValues(alpha: 0.1)
+          : AppTheme.surface,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
+        side: BorderSide(
           color: highlight
               ? AppTheme.accent.withValues(alpha: 0.4)
               : Colors.white10,
