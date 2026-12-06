@@ -184,17 +184,16 @@ def run():
     check("create own profile", B, write(B, "users/bob", {"fullName": "Bob", "role": "user"}), True)
     check("save own latest_call", B, write(B, "users/bob/state/latest_call", {"phone_number": "1"}), True)
 
-    # --- sharing choice
+    # --- sharing choice: read your own; every change goes through the backend (consent history)
     for p in PEOPLE:
         check("read access_grants/alice", p, get(p, "access_grants/alice"), p == A)
-        check("change access_grants/alice", p, write(p, "access_grants/alice", grant("alice@x.org", True), "update"), p == A)
+        check("change access_grants/alice", p, write(p, "access_grants/alice", grant("alice@x.org", True), "update"), False)
         check("list all access_grants", p, list_all(p, "access_grants"), False)
-    check("turn own sharing on", B, write(B, "access_grants/bob", grant("bob@x.org", True)), True)
-    check("turn own sharing off", B, write(B, "access_grants/bob", grant("bob@x.org", False), "update"), True)
-    check("share using alice's email", I, write(I, "access_grants/inv", grant("alice@x.org", True)), False)
-    check("share with an unverified email", M, write(M, "access_grants/mallory", grant("alice@x.org", True)), False)
-    check("turn sharing off, unverified", M, write(M, "access_grants/mallory", grant("alice@x.org", False)), True)
-    check("add extra field to grant", A, write(A, "access_grants/alice", grant("alice@x.org", True, status="accepted"), "update"), False)
+        for coll in ("cases", "evidence", "custody", "audit_log", "consent_events", "investigator_mfa"):
+            check(f"read {coll}", p, list_all(p, coll), False)
+            check(f"write {coll}", p, write(p, f"{coll}/x", {"a": 1}), False)
+    check("turn own sharing on directly", B, write(B, "access_grants/bob", grant("bob@x.org", True)), False)
+    check("turn own sharing off directly", B, write(B, "access_grants/bob", grant("bob@x.org", False), "update"), False)
 
     # --- in-app calls
     write("admin", "phone_index/+60111111111", {"uid": "alice", "verified": False})

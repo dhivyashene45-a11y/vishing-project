@@ -68,7 +68,7 @@ def calls(monkeypatch):
 
 # ---------------------------------------------------------------- calibration
 @needs_model
-def test_profiles_have_own_thresholds_and_default_is_unchanged():
+def test_profiles_have_own_models_and_thresholds_and_default_is_unchanged():
     det, audio = get_shared_detector(), _audio()
     default = det.analyze(audio, 16000)
     speaker = det.analyze(audio, 16000, "speaker")
@@ -76,8 +76,9 @@ def test_profiles_have_own_thresholds_and_default_is_unchanged():
     assert default == speaker
     assert default["calibration_profile"] == "speaker"
     assert voip_res["calibration_profile"] == "voip"
-    assert voip_res["threshold"] == pytest.approx(0.0097, abs=1e-4)
-    assert voip_res["raw_log_odds"] == speaker["raw_log_odds"]      # same model, loud audio: no window gated
+    assert voip_res["threshold"] == pytest.approx(0.0986, abs=1e-4)    # v4 dev threshold (116 Agora calls)
+    assert voip_res["model_version"].endswith("v4") and speaker["model_version"].endswith("v3")
+    assert voip_res["raw_log_odds"] != speaker["raw_log_odds"]      # VoIP uses its own model (v4)
     with pytest.raises(ValueError):
         det.analyze(audio, 16000, "nope")
 
@@ -129,9 +130,12 @@ def test_voip_websocket_only_for_people_in_the_call(monkeypatch):
 @needs_model
 def test_voip_websocket_scores_and_survives_reconnect(monkeypatch):
     monkeypatch.setattr(detection, "is_in_active_call", lambda *_: True)
-    pcm = (_audio(8) * 32767).astype("<i2").tobytes()
+    t = np.arange(8 * 16000) / 16000
+    talk = _audio(8) * (np.sin(2 * np.pi * 1.5 * t) > 0)          # words and pauses, not a steady tone
+    pcm = (talk * 32767).astype("<i2").tobytes()
     url = "/ws/detect/s2?channel=voip&dtype=int16&sample_rate=16000"
     with client.websocket_connect(url, headers=AUTH) as ws:
+        ws.send_text('{"type": "net", "loss": 1, "mos": 420, "bad": "x"}')   # Agora stats, accepted
         ws.send_bytes(pcm[:192000])
         msg = ws.receive_json()
         assert msg["type"] == "update" and msg["calibration_profile"] == "voip"
@@ -175,22 +179,37 @@ def test_token_contents():
 
 # ---------------------------------------------------------------- investigator login
 def test_investigator_login(monkeypatch):
+    import pyotp
     def post(*_a, json=None, **_k):
         ok = json["password"] == "right"
         uid = {"inv@x.org": "inv", "user@x.org": "someone"}.get(json["email"])
         return SimpleNamespace(status_code=200 if ok else 400, json=lambda: {
             "localId": uid, "idToken": "t", "email": json["email"], "expiresIn": "3600"})
     monkeypatch.setattr(investigator.requests, "post", post)
+    db = FakeDb(investigator_mfa={})
+    monkeypatch.setattr(investigator, "get_db", lambda: db)
 
-    def login(email, password):
-        return client.post("/api/v1/investigator/login", json={"email": email, "password": password}).status_code
+    def login(email, password, code=""):
+        return client.post("/api/v1/investigator/login", json={"email": email, "password": password, "code": code})
     monkeypatch.setenv("FIREBASE_WEB_API_KEY", "k")
     monkeypatch.setenv("INVESTIGATOR_UIDS", "")
-    assert login("inv@x.org", "right") == 503
+    assert login("inv@x.org", "right").status_code == 503
     monkeypatch.setenv("INVESTIGATOR_UIDS", "inv")
-    assert login("inv@x.org", "right") == 200
-    assert login("inv@x.org", "anything") == 401
-    assert login("user@x.org", "right") == 401
+    monkeypatch.setenv("INVESTIGATOR_MFA", "off")
+    assert login("inv@x.org", "right").status_code == 200
+    assert login("inv@x.org", "anything").status_code == 401
+    assert login("user@x.org", "right").status_code == 401
+    # two-step login (the default)
+    monkeypatch.setenv("INVESTIGATOR_MFA", "required")
+    assert login("inv@x.org", "right").status_code == 401                 # no code
+    assert login("inv@x.org", "right", "123456").status_code == 403       # not enrolled yet
+    secret = pyotp.random_base32()
+    db.store["investigator_mfa"]["inv"] = {"secret": secret, "last_step": -1}
+    r = login("inv@x.org", "right", pyotp.TOTP(secret).now())
+    assert r.status_code == 200 and r.json()["idToken"].startswith("vs1.")
+    assert login("inv@x.org", "wrong", pyotp.TOTP(secret).now()).status_code == 401
+    actions = [e["action"] for e in db.store["audit_log"].values()]
+    assert "login" in actions and "login failed" in actions
 
 
 # ---------------------------------------------------------------- find a user, save a call
@@ -218,7 +237,9 @@ def test_finish_saves_server_scores(ended):
     assert finish("bob", "e1").json()["status"] == "High"
     log = ended.store["call_logs"]["voip_e1_bob"]
     assert (log["channel"], log["peerUid"], log["confidenceScore"]) == ("voip", "alice", 0.9)
-    assert (log["alertTimeSeconds"], log["riskTimeline"]) == (8.1, [{"t": 4.0, "risk": 0.9}])
+    assert log["alertTimeSeconds"] == 8.1
+    assert log["riskTimeline"] == [{"t": 4.0, "risk": 0.9, "window_margin": None, "good_seconds": None,
+                                    "snr_db": None, "loss": None}]
     assert log["calibrationProfile"] == "voip" and log["simulated"] is True
     assert log["duration"].startswith("01:0")
     assert (log["phone_number"], log["peerNumberVerified"]) == ("+60111111111", True)

@@ -1,17 +1,29 @@
-"""Investigator login for the web dashboard. Passwords are checked by Firebase Auth."""
+"""
+Investigator dashboard API. Passwords are checked by Firebase Auth, the second factor (TOTP) and
+the session by app.core.investigator_session. Every call checks the investigator role on the
+server (UID list in .env). Evidence, custody, audit and consent records are append-only; there
+is no delete endpoint.
+"""
+import csv
+import hashlib
+import io
 import json
 import os
+import zipfile
 from datetime import datetime
 from typing import Literal, Optional
 
 import requests
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 from firebase_admin import auth
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from ...core import investigator_session as sess
 from ...core.firebase import current_investigator, get_db, investigator_uids
-from ...core.timeutil import utc_iso, utc_now
+from ...core.timeutil import to_utc, utc_iso, utc_now
 from ...models.wav2vec2_model import BACKEND_DIR, get_shared_detector
+from ...services import forensics as fx
 from ...services.call_logs import to_row, user_call_logs
 
 router = APIRouter()
@@ -21,6 +33,7 @@ SIGN_IN_URL = "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPass
 class LoginRequest(BaseModel):
     email: str
     password: str
+    code: str = ""          # 6-digit authenticator code
 
 
 @router.post("/investigator/login")
@@ -35,16 +48,43 @@ def investigator_login(req: LoginRequest):
     except requests.RequestException:
         raise HTTPException(status_code=502, detail="Could not reach Firebase.")
     data = r.json() if r.status_code == 200 else {}
+    db = get_db()
     # Same answer for a wrong password and for a normal user's account.
     if data.get("localId") not in allowed or not data.get("idToken"):
+        fx.audit(db, {"email": req.email[:120]}, "login failed", detail="password or role")
         raise HTTPException(status_code=401, detail="Invalid credentials or unauthorized account.")
-    return {"email": data["email"], "idToken": data["idToken"], "expiresIn": int(data["expiresIn"])}
+    who = {"uid": data["localId"], "email": data["email"]}
+    if not sess.mfa_required():
+        fx.audit(db, who, "login", detail="MFA off")
+        return {"email": data["email"], "idToken": data["idToken"], "expiresIn": int(data["expiresIn"])}
+    if sess.too_many_fails(who["uid"]):
+        raise HTTPException(status_code=429, detail="Too many wrong codes. Wait 15 minutes.")
+    if not req.code:
+        raise HTTPException(status_code=401, detail="Enter the 6-digit code from your authenticator app.")
+    problem = sess.verify_code(db, who["uid"], req.code)
+    if problem == "not enrolled":
+        raise HTTPException(status_code=403, detail="Two-step login is not set up for this account. "
+                                                    "Run backend/setup_investigator_mfa.py once.")
+    if problem:
+        sess.failed(who["uid"])
+        fx.audit(db, who, "login failed", detail=problem)
+        raise HTTPException(status_code=401, detail="Wrong or already used code.")
+    token, seconds = sess.issue(who["uid"], who["email"])
+    fx.audit(db, who, "login", detail="password + authenticator code")
+    return {"email": data["email"], "idToken": token, "expiresIn": seconds}
 
 
-# --------------------------------------------------------------------------- dashboard data
+@router.post("/investigator/logout")
+def investigator_logout(user: dict = Depends(current_investigator)):
+    fx.audit(get_db(), user, "logout")
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- who shares with whom
 # An investigator sees a user's calls only when BOTH are true:
-#   1. the user switched sharing on   (access_grants/{uid}, written only by that user)
+#   1. the user switched sharing on   (access_grants/{uid}, set through /sharing by that user)
 #   2. the investigator accepted it   (investigator_decisions/{uid}, written only here)
+# A decision older than the user's latest sharing choice does not count: a new request is pending.
 class Decision(BaseModel):
     status: Literal["accepted", "rejected"]
 
@@ -64,22 +104,36 @@ def _granted(db, investigator: dict) -> dict:
             if mine and (d.to_dict().get("investigatorEmail") or "").lower() == mine}
 
 
+def _decision(db, uid: str, grant: dict) -> str:
+    snap = db.collection("investigator_decisions").document(uid).get()
+    d = (snap.to_dict() or {}) if snap.exists else {}
+    status = d.get("status", "pending")
+    granted_at, decided_at = grant.get("updatedAt"), d.get("decidedAt")
+    if (status != "pending" and isinstance(granted_at, datetime) and isinstance(decided_at, datetime)
+            and to_utc(granted_at) > to_utc(decided_at)):
+        return "pending"            # the user shared again after the decision
+    return status
+
+
 def _cases(db, investigator: dict) -> list:
     cases = []
     for uid, grant in _granted(db, investigator).items():
         email, verified = _account(uid)
         if not email:
             continue
-        decision = db.collection("investigator_decisions").document(uid).get()
-        status = (decision.to_dict() or {}).get("status", "pending") if decision.exists else "pending"
         when = grant.get("updatedAt")
-        cases.append({"doc_id": uid, "userEmail": email, "verified": verified, "status": status,
+        cases.append({"doc_id": uid, "userEmail": email, "verified": verified, "status": _decision(db, uid, grant),
+                      "scope": grant.get("scope") or fx.CONSENT_SCOPE,
                       "requestedAt": utc_iso(when) if isinstance(when, datetime) else None})
     return cases
 
 
 def _rows(db, case: dict) -> list:
     return [to_row(x) for x in user_call_logs(db, case["doc_id"], case["userEmail"], case["verified"])]
+
+
+def _accepted(db, investigator: dict) -> dict:
+    return {c["doc_id"]: c for c in _cases(db, investigator) if c["status"] == "accepted"}
 
 
 @router.get("/investigator/requests")
@@ -101,6 +155,7 @@ def decide(uid: str, body: Decision, user: dict = Depends(current_investigator))
         raise HTTPException(status_code=404, detail="This user is not sharing with you.")
     db.collection("investigator_decisions").document(uid).set({
         "status": body.status, "decidedBy": user["uid"], "decidedAt": utc_now()})
+    fx.audit(db, user, f"request {body.status}", target=uid)
     return {"status": body.status}
 
 
@@ -108,12 +163,260 @@ def decide(uid: str, body: Decision, user: dict = Depends(current_investigator))
 def list_calls(email: Optional[str] = None, user: dict = Depends(current_investigator)):
     db = get_db()
     rows = []
-    for c in _cases(db, user):
-        if c["status"] == "accepted" and (not email or c["userEmail"].lower() == email.lower()):
+    for c in _accepted(db, user).values():
+        if not email or c["userEmail"].lower() == email.lower():
             rows += _rows(db, c)
+    fx.audit(db, user, "view call list", target=email or "all users", detail=f"{len(rows)} calls")
     return sorted(rows, key=lambda r: str(r["timestamp"] or ""), reverse=True)
 
 
+def _raw_log(db, log_id: str) -> dict | None:
+    snap = db.collection("call_logs").document(log_id).get()
+    return fx._plain(snap.to_dict() or {}) if snap.exists else None
+
+
+def _allowed_log(db, user: dict, log_id: str) -> tuple[dict, dict]:
+    """The log and its owner's sharing record, only if that user shares with this investigator."""
+    for c in _accepted(db, user).values():
+        for row in user_call_logs(db, c["doc_id"], c["userEmail"], c["verified"]):
+            if row["doc_id"] == log_id:
+                return _raw_log(db, log_id), c
+    raise HTTPException(status_code=404, detail="Call not found, or the user does not share it with you.")
+
+
+def _analysis(db, log: dict) -> dict:
+    net = log.get("network") or {}
+    return {"timeline": fx.timeline(db, log), "explanation": fx.explanation(log),
+            "model_version": log.get("modelVersion"), "calibration_profile": log.get("calibrationProfile"),
+            "threshold": log.get("threshold"), "call_verdict": log.get("callVerdict"),
+            "call_risk": log.get("callRiskScore"), "alert_rule": log.get("alertRule"),
+            "quality": {"good_speech_seconds": log.get("goodSpeechSeconds"),
+                        "quiet_updates": log.get("quietUpdates"), "poor_updates": log.get("poorAudioUpdates"),
+                        "loss_pct_mean": net.get("loss_pct_mean"), "loss_pct_max": net.get("loss_pct_max"),
+                        "mos_min": net.get("mos_min")},
+            "windows": [r for r in log.get("riskTimeline") or []]}
+
+
+@router.get("/investigator/calls/{log_id}")
+def call_detail(log_id: str, user: dict = Depends(current_investigator)):
+    db = get_db()
+    log, owner = _allowed_log(db, user, log_id)
+    in_cases = [e["case_id"] for e in fx._stream(db, "evidence", "call_log_id", log_id)]
+    fx.audit(db, user, "view call", target=log_id)
+    return {"row": to_row(log | {"doc_id": log_id}), "analysis": _analysis(db, log), "cases": in_cases,
+            "owner": {"uid": owner["doc_id"], "email": owner["userEmail"]}}
+
+
+# --------------------------------------------------------------------------- cases
+class NewCase(BaseModel):
+    call_log_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,200}$")
+    title: str = Field(default="", max_length=120)
+
+
+class NewEvidence(BaseModel):
+    call_log_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,200}$")
+
+
+class StatusChange(BaseModel):
+    status: Literal["open", "under review", "closed"]
+
+
+class Note(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
+def _case_or_404(db, case_id: str) -> dict:
+    case = fx.get_case(db, case_id) if case_id.replace("-", "").isalnum() else None
+    if case is None:
+        raise HTTPException(status_code=404, detail="Case not found.")
+    return case
+
+
+def _consent_ok(db, user: dict, case: dict) -> bool:
+    return case["user_uid"] in _accepted(db, user)
+
+
+def _case_access(db, user: dict, case_id: str) -> dict:
+    """Access stops at once when the user withdraws consent (or the request is not accepted)."""
+    case = _case_or_404(db, case_id)
+    if not _consent_ok(db, user, case):
+        fx.audit(db, user, "access refused", target=case_id, detail="consent withdrawn or not accepted")
+        raise HTTPException(status_code=403, detail="The user has withdrawn consent, so this case cannot be opened.")
+    return case
+
+
+@router.get("/investigator/cases")
+def cases(user: dict = Depends(current_investigator)):
+    db = get_db()
+    ok = _accepted(db, user)
+    out = [c | {"consent": c["user_uid"] in ok, "evidence_count": len(fx.case_evidence(db, c["case_id"]))}
+           for c in fx.list_cases(db)]
+    fx.audit(db, user, "view case list", detail=f"{len(out)} cases")
+    return out
+
+
+@router.post("/investigator/cases")
+def new_case(body: NewCase, user: dict = Depends(current_investigator)):
+    db = get_db()
+    log, owner = _allowed_log(db, user, body.call_log_id)
+    case = fx.open_case(db, user, owner["doc_id"], owner["userEmail"], body.call_log_id, log, body.title)
+    fx.audit(db, user, "case opened", target=case["case_id"])
+    return case
+
+
+@router.get("/investigator/cases/{case_id}")
+def case_detail(case_id: str, user: dict = Depends(current_investigator)):
+    db = get_db()
+    case = _case_access(db, user, case_id)
+    evidence = []
+    for e in fx.case_evidence(db, case_id):
+        snap = e["snapshot"]
+        evidence.append({k: v for k, v in e.items() if k != "snapshot"}
+                        | {"row": to_row(snap | {"doc_id": e["call_log_id"]}), "analysis": _analysis(db, snap)})
+    fx.custody(db, case_id, user, "case viewed")
+    fx.audit(db, user, "view case", target=case_id)
+    return {"case": case, "evidence": evidence, "notes": fx.notes(db, case_id),
+            "custody": fx.custody_entries(db, case_id), "consent": fx.consent_history(db, case["user_uid"])}
+
+
+@router.post("/investigator/cases/{case_id}/evidence")
+def add_evidence(case_id: str, body: NewEvidence, user: dict = Depends(current_investigator)):
+    db = get_db()
+    case = _case_access(db, user, case_id)
+    log, owner = _allowed_log(db, user, body.call_log_id)
+    if owner["doc_id"] != case["user_uid"]:
+        raise HTTPException(status_code=400, detail="This call belongs to another user.")
+    e = fx.add_evidence(db, user, case_id, body.call_log_id, log)
+    fx.audit(db, user, "evidence acquired", target=e["id"])
+    return {k: v for k, v in e.items() if k != "snapshot"}
+
+
+@router.post("/investigator/cases/{case_id}/evidence/{evidence_id}/verify")
+def verify(case_id: str, evidence_id: str, user: dict = Depends(current_investigator)):
+    db = get_db()
+    _case_access(db, user, case_id)
+    match = [e for e in fx.case_evidence(db, case_id) if e["id"] == evidence_id]
+    if not match:
+        raise HTTPException(status_code=404, detail="Evidence item not found.")
+    result = fx.verify_evidence(db, match[0], _raw_log(db, match[0]["call_log_id"]))
+    fx.custody(db, case_id, user, "hash verified", evidence_id, result["current_hash"] or "",
+               f"result: {result['status']}")
+    fx.audit(db, user, "verify hash", target=evidence_id, detail=result["status"])
+    return result
+
+
+@router.post("/investigator/cases/{case_id}/status")
+def case_status(case_id: str, body: StatusChange, user: dict = Depends(current_investigator)):
+    db = get_db()
+    _case_access(db, user, case_id)
+    fx.set_status(db, user, case_id, body.status)
+    fx.audit(db, user, "case status", target=case_id, detail=body.status)
+    return {"status": body.status}
+
+
+@router.post("/investigator/cases/{case_id}/notes")
+def case_note(case_id: str, body: Note, user: dict = Depends(current_investigator)):
+    db = get_db()
+    _case_access(db, user, case_id)
+    note = fx.add_note(db, user, case_id, body.text.strip())
+    fx.audit(db, user, "note added", target=case_id)
+    return note
+
+
+@router.get("/investigator/cases/{case_id}/report.pdf")
+def case_report(case_id: str, user: dict = Depends(current_investigator)):
+    from ...services import report_pdf
+
+    db = get_db()
+    case = _case_access(db, user, case_id)
+    evidence = fx.case_evidence(db, case_id)
+    checks, findings = {}, []
+    for e in evidence:
+        checks[e["id"]] = fx.verify_evidence(db, e, _raw_log(db, e["call_log_id"]))
+        snap, row = e["snapshot"], to_row(e["snapshot"] | {"doc_id": e["call_log_id"]})
+        ex = fx.explanation(snap)
+        findings.append({
+            "evidence_id": e["id"],
+            "summary": (f"{row['channel']} call with {row['phone']} - verdict {snap.get('callVerdict') or row['verdict']}; "
+                        f"peak risk {row['risk'] if row['risk'] is not None else '-'}%; model {row['model_version'] or '-'}; "
+                        f"threshold {snap.get('threshold') if snap.get('threshold') is not None else '-'}. "
+                        f"{row['reason']}"),
+            "explanation": ex["text"] if ex else "", "timeline": fx.timeline(db, snap)})
+    grant = (db.collection("access_grants").document(case["user_uid"]).get().to_dict() or {})
+    now = utc_now()
+    custody = fx.custody_entries(db, case_id)
+    pdf, content_hash = report_pdf.build(case, evidence, checks, custody, findings, fx.notes(db, case_id),
+                                         grant, user.get("email", ""), now)
+    file_hash = hashlib.sha256(pdf).hexdigest()
+    fx.custody(db, case_id, user, "report generated", item_hash=file_hash, detail=f"content hash {content_hash}")
+    fx.audit(db, user, "export report", target=case_id, detail=f"pdf sha256 {file_hash}")
+    return Response(pdf, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="Report_{case_id}.pdf"',
+        "X-Report-SHA256": file_hash, "X-Report-Content-SHA256": content_hash})
+
+
+# --------------------------------------------------------------------------- export, audit, consent
+@router.get("/investigator/export")
+def export(email: Optional[str] = None, case_id: Optional[str] = None, user: dict = Depends(current_investigator)):
+    """ZIP: calls.csv, calls.json (and custody.json for a case) + manifest.json with SHA-256 of each file."""
+    db = get_db()
+    if case_id:
+        _case_access(db, user, case_id)
+        rows = [to_row(e["snapshot"] | {"doc_id": e["call_log_id"]}) | {"evidence_id": e["id"], "sha256": e["sha256"]}
+                for e in fx.case_evidence(db, case_id)]
+    else:
+        rows = []
+        for c in _accepted(db, user).values():
+            if not email or c["userEmail"].lower() == email.lower():
+                rows += _rows(db, c)
+    files = {"calls.json": json.dumps(rows, indent=2, default=str).encode()}
+    out = io.StringIO()
+    cols = ["case_id", "doc_id", "userEmail", "phone", "timestamp", "channel", "verdict", "risk", "model_version",
+            "calibration_profile", "reason", "evidence_id", "sha256"]
+    w = csv.DictWriter(out, fieldnames=cols, extrasaction="ignore")
+    w.writeheader()
+    for r in rows:
+        w.writerow({k: ("'" + v if isinstance(v, str) and v[:1] in "=+-@" else v) for k, v in r.items()})
+    files["calls.csv"] = out.getvalue().encode()
+    if case_id:
+        files["custody.json"] = json.dumps(fx.custody_entries(db, case_id), indent=2, default=str).encode()
+    manifest = {"generated_at_utc": utc_iso(utc_now()), "generated_by": user.get("email", ""),
+                "scope": {"case_id": case_id, "user_email": email}, "hash": "SHA-256",
+                "files": {n: {"sha256": hashlib.sha256(b).hexdigest(), "bytes": len(b)} for n, b in files.items()}}
+    files["manifest.json"] = json.dumps(manifest, indent=2).encode()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    blob = buf.getvalue()
+    digest = hashlib.sha256(blob).hexdigest()
+    if case_id:
+        fx.custody(db, case_id, user, "exported", item_hash=digest, detail="zip with hash manifest")
+    fx.audit(db, user, "export data", target=case_id or email or "all users",
+             detail=f"{len(rows)} rows, zip sha256 {digest}")
+    name = f"export_{case_id or 'calls'}_{utc_now():%Y%m%dT%H%M%SZ}.zip"
+    return Response(blob, media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="{name}"', "X-Export-SHA256": digest})
+
+
+@router.get("/investigator/audit")
+def audit_trail(user: dict = Depends(current_investigator)):
+    db = get_db()
+    out = fx.audit_entries(db)
+    fx.audit(db, user, "view audit trail")
+    return out
+
+
+@router.get("/investigator/consent/{uid}")
+def consent(uid: str, user: dict = Depends(current_investigator)):
+    db = get_db()
+    if uid not in _granted(db, user) and not any(c["user_uid"] == uid for c in fx.list_cases(db)):
+        raise HTTPException(status_code=404, detail="No consent record for this user.")
+    fx.audit(db, user, "view consent", target=uid)
+    return fx.consent_history(db, uid)
+
+
+# --------------------------------------------------------------------------- model
 def _read_json(path):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -125,10 +428,14 @@ def _read_json(path):
 def model_status(user: dict = Depends(current_investigator)):
     """Measured results, read from the evaluation files. None if a file is missing."""
     try:
-        info = get_shared_detector().info()
+        det = get_shared_detector()
+        info = det.info() | {"voip_profile": {k: det.profile("voip").get(k) for k in (
+            "threshold", "min_good_seconds", "min_snr_db", "max_loss_pct", "verdict_enabled", "model_version")}}
     except Exception:
         info = None
     test = _read_json(BACKEND_DIR / "models" / "spoof_w2v2_v3" / "test_metrics.json") or {}
+    v4 = _read_json(BACKEND_DIR / "models" / "spoof_w2v2_v4" / "test_metrics.json") or {}
     return {"model": info,
             "dataset_test": test.get("overall_at_dev_threshold"),
+            "voip_test_v4": v4.get("overall_at_dev_threshold"),
             "device_test": _read_json(BACKEND_DIR / "device_eval_v3_metrics.json")}

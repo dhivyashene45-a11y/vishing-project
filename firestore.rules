@@ -111,18 +111,16 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Your own choice to share logs with the investigator.
-    // Turning sharing on needs a verified email. Turning it off always works.
+    // Your own choice to share logs with the investigator. You can read it; it is changed only
+    // through the backend (POST /api/v1/sharing), which also keeps an append-only, hashed
+    // consent history. Turning sharing off there always works and stops access at once.
     match /access_grants/{userId} {
       allow read: if isUser(userId);
-      allow create, update: if isUser(userId)
-        && request.resource.data.keys().hasOnly(
-          ['granted', 'userEmail', 'investigatorEmail', 'updatedAt'])
-        && request.resource.data.granted is bool
-        && request.resource.data.userEmail == request.auth.token.email
-        && request.resource.data.updatedAt == request.time
-        && (request.resource.data.granted == false || hasVerifiedEmail());
-      allow delete: if false;
+      allow write: if false;
     }
+
+    // Forensic records (cases, case_notes, evidence, custody, audit_log, consent_events,
+    // investigator_decisions, investigator_mfa, forensic_meta) are not listed, so every client
+    // is denied. Only the backend (Admin SDK) reads and writes them.
   }
 }

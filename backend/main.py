@@ -77,12 +77,14 @@ from app.api.endpoints.voip import router as voip_router  # noqa: E402
 from app.api.endpoints.otp import router as otp_router  # noqa: E402
 from app.api.endpoints.phone import router as phone_router  # noqa: E402
 from app.api.endpoints.voip_batch import router as voip_batch_router  # noqa: E402
+from app.api.endpoints.sharing import router as sharing_router  # noqa: E402
 
 app.include_router(voip_router, prefix="/api/v1")
 app.include_router(otp_router, prefix="/api/v1")
 app.include_router(phone_router, prefix="/api/v1")
 app.include_router(voip_batch_router, prefix="/api/v1")
 app.include_router(investigator_router, prefix="/api/v1")
+app.include_router(sharing_router, prefix="/api/v1")
 
 
 @app.get("/api/v1/call-logs")

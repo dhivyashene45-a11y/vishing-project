@@ -46,6 +46,7 @@ def world(monkeypatch):
     monkeypatch.setattr(inv, "_account", lambda u: (USERS[u], True) if u in USERS else (UNVERIFIED.get(u), False))
     monkeypatch.setattr(otp, "run_in_transaction", lambda _db, work: work(Tx()))
     monkeypatch.setenv("INVESTIGATOR_UIDS", "inv")
+    monkeypatch.setenv("INVESTIGATOR_MFA", "off")        # MFA itself: tests/test_forensics.py
     return db
 
 
