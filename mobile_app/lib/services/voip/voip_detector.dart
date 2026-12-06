@@ -1,11 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import '../../config/app_config.dart';
 import '../websocket_service.dart';
 import 'pcm_chunker.dart';
 import 'voip_api.dart';
 
-enum DetectionState { off, analysing, silent, live, lost }
+enum DetectionState { off, analysing, silent, poor, live, lost }
 
 /// Sends the other person's voice to the backend and reports the risk.
 /// The server keeps the last 6 s, so only new audio is sent (every 2 s).
@@ -22,7 +23,15 @@ class VoipDetector {
 
   /// false = the server gives scores only (not calibrated): show 'Uncertain'.
   bool verdictEnabled = true;
+
+  /// Whole-call verdict from the server: 'AI likely', 'Human likely' or 'Uncertain'.
+  String callVerdict = 'Uncertain';
   double? rawLogOdds;
+
+  /// Seconds of good speech in the call-level score (the alert needs at least 20 s).
+  double goodSeconds = 0;
+  int poorUpdates = 0;
+  String poorReason = '';
 
   WebSocketService? _socket;
   StreamSubscription<Map<String, dynamic>>? _messages;
@@ -78,6 +87,11 @@ class VoipDetector {
     }
   }
 
+  /// Agora remote audio stats for this call (every 2 s). Heavy loss makes the server skip a window.
+  void reportNetwork(Map<String, num> stats) {
+    _socket?.sendText(jsonEncode({'type': 'net', ...stats}));
+  }
+
   void _onMessage(Map<String, dynamic> m) {
     if (_stopped) return;
     _waitingSince = null;
@@ -87,10 +101,21 @@ class VoipDetector {
       case 'silence':
         debugPrint('[VS] voip quiet: not scored (rms=${m['rms']})');
         _set(updates == 0 ? DetectionState.analysing : DetectionState.silent);
+      case 'poor':
+        poorUpdates++;
+        poorReason = '${m['reason']}';
+        debugPrint('[VS] voip poor audio: not scored (${m['reason']}, '
+            'snr=${m['snr_db']} dB, loss=${m['loss']}%, rms=${m['rms']})');
+        _set(DetectionState.poor);
       case 'update':
       case 'alert':
-        risk = (m['smoothed_risk_score'] as num?)?.toDouble() ?? 0;
-        verdictEnabled = m['verdict'] != 'UNCERTAIN';
+        // whole-call score (median of all good windows); the 6 s score is only logged
+        risk = (m['call_risk_score'] as num?)?.toDouble() ??
+            (m['smoothed_risk_score'] as num?)?.toDouble() ??
+            0;
+        goodSeconds = (m['good_speech_seconds'] as num?)?.toDouble() ?? goodSeconds;
+        verdictEnabled = m['verdict_enabled'] as bool? ?? m['verdict'] != 'UNCERTAIN';
+        callVerdict = m['call_verdict'] as String? ?? callVerdict;
         rawLogOdds = (m['raw_log_odds'] as num?)?.toDouble();
         if (m['type'] == 'alert') {
           if (!alerted) {
@@ -103,7 +128,10 @@ class VoipDetector {
           updates++;
           debugPrint('[VS] voip result #$updates risk=${risk.toStringAsFixed(3)} '
               'raw_p=${m['raw_spoof_probability']} raw_lo=${m['raw_log_odds']} '
-              'verdict=${m['verdict']} quiet=${m['quiet_windows']} '
+              'verdict=${m['verdict']} call_verdict=${m['call_verdict']} '
+              'model=${m['model_version']} quiet=${m['quiet_windows']} '
+              'six_s=${m['smoothed_risk_score']} good=${m['good_speech_seconds']}s '
+              'snr=${m['snr_db']} dB '
               'buffer_rms=${m['rms']} profile=${m['calibration_profile']}');
           debugPrint('[VS] voip windows ${m['windows']}');
         }

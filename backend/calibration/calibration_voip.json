@@ -1,23 +1,18 @@
 {
-  "spoof_index": 1,
-  "id2label": {
-    "0": "bonafide",
-    "1": "spoof"
-  },
-  "threshold": 0.009727723430842161,
-  "dev_eer": 0.0766607199076503,
-  "dev_auc": 0.9611960633996844,
-  "dev_loss": 0.41776538560033155,
-  "step": 750,
-  "sample_rate": 16000,
-  "window_seconds": 4.0,
-  "trim_db": 35.0,
-  "normalize": "zero_mean_unit_var",
-  "calibrated_on": "D:\\BACHELOR\\vishing-project\\backend\\data\\splits_v3\\dev.csv",
   "profile": "voip",
-  "source": "models/spoof_w2v2_v3/onnx/calibration.backup.json (dataset-calibrated; not yet tested on VoIP audio)",
+  "model": "models/spoof_w2v2_v4/onnx/model_fp32.onnx",
+  "model_version": "wav2vec2-base-asv-ft-v4",
+  "threshold": 0.09864429446344207,
+  "threshold_log_odds": -2.212379574775696,
+  "aggregation": "median of window log-odds over the whole call",
+  "calibrated_on": "116 dev VoIP calls through Agora (52 real, 64 AI), dev EER 0.0%; models/spoof_w2v2_v4/calibration_voip_proposed.json",
+  "dev_eer": 0.0,
+  "evaluated_on": "data/voip_batch/eval_v4.md (98 test calls: 0/37 real judged AI, 61/61 AI detected)",
   "min_rms": 0.002,
   "min_window_rms": 0.002,
-  "verdict_enabled": false,
-  "note": "Not calibrated on real VoIP audio yet: no AI verdict or alert, scores are only logged. Windows and updates quieter than RMS 0.002 (about -54 dBFS) are not scored."
+  "min_snr_db": 12,
+  "max_loss_pct": 5,
+  "min_good_seconds": 20,
+  "verdict_enabled": true,
+  "note": "v4 fp32 (not int8: max |torch - int8| log-odds difference 0.74). Verdicts: 'AI likely' once the median margin of the call is >= 0 with at least 20 s of good speech (alert, given once); 'Human likely' with at least 20 s of good speech and no alert; otherwise 'Uncertain'. Quiet audio (RMS < 0.002) and poor audio (speech-to-noise < 12 dB or Agora frame loss > 5%) are not scored. Batch clips skip the phone microphone; live human calls are the final test. Previous (v3, not calibrated) profile: calibration_voip.v3.json."
 }

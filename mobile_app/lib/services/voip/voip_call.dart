@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'package:agora_rtc_engine/agora_rtc_engine.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -6,8 +8,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../phone_service.dart';
+import '../../utils/wav_pcm.dart';
+import 'clip_pusher.dart';
 import 'remote_audio_recorder.dart';
 import 'voip_api.dart';
+import 'voip_batch.dart';
 import 'voip_detector.dart';
 import 'voip_samples.dart';
 import 'voip_settings.dart';
@@ -23,6 +28,7 @@ class VoipCall extends ChangeNotifier {
   static VoipCall? active;
 
   final String callId;
+
   /// The other person's number (E.164), name from my contacts, and whether the number is verified.
   final String peerNumber;
   final bool peerVerified;
@@ -32,6 +38,38 @@ class VoipCall extends ChangeNotifier {
 
   /// Plays this file into the call instead of the microphone (test mode).
   final String? sampleName;
+
+  /// Simulated caller, batch mode: phone A plays many clips; phone B (auto-answered) saves them.
+  BatchSender? batch;
+  BatchReceiver? _batchReceiver;
+  BatchReceiver? get batchReceiver => _batchReceiver;
+  bool autoAnswered = false;
+
+  /// Incoming call that the caller marked as simulated (test audio, no person).
+  bool peerSimulated = false;
+  ClipPusher? _pusher;
+  int? _streamId;
+
+  /// My own microphone (live calls): Agora level 0-255 while I speak, and the "too quiet" hint.
+  /// The 40 limit is a first guess; the logged levels are used to check it.
+  static const quietLevel = 40;
+  static const raisedGain =
+      200; // recording volume: 100 = unchanged, 200 = about +6 dB
+  double micLevel = 0;
+  bool micQuiet = false;
+  int recordingGain = 100;
+  final List<int> _voicedLevels = [];
+  int _volumeReports = 0;
+
+  /// Latest Agora stats of the other person's audio (frame loss %, frozen rate, MOS...).
+  Map<String, num> network = {};
+
+  /// Test audio instead of the microphone, sent through the same audio processing.
+  bool get simulated => sampleName != null || batch != null;
+
+  /// Batch calls close their screen by themselves.
+  bool get autoClose =>
+      batch != null || autoAnswered || (_batchReceiver?.active ?? false);
 
   CallPhase phase = CallPhase.ringing;
   String endReason = '';
@@ -65,6 +103,8 @@ class VoipCall extends ChangeNotifier {
   // ------------------------------------------------------------- start
   static Future<VoipCall> start(Map<String, dynamic> callee,
       {String? sampleName,
+      String? batchGroup,
+      int batchCount = 20,
       Future<void> Function(String callId)? beforeRinging}) async {
     final user = FirebaseAuth.instance.currentUser!;
     final mine = await PhoneService.mine();
@@ -84,13 +124,20 @@ class VoipCall extends ChangeNotifier {
       'calleeNumber': callee['number'],
       'channelId': doc.id,
       'status': 'ringing',
-      'simulated': sampleName != null,
+      'simulated': sampleName != null || batchGroup != null,
       'createdAt': FieldValue.serverTimestamp(),
     });
     final call = VoipCall._(doc.id, callee['number'] as String,
         isCaller: true,
         peerVerified: callee['verified'] == true,
         sampleName: sampleName);
+    if (batchGroup != null) {
+      call.batch = BatchSender(
+          group: batchGroup,
+          count: batchCount,
+          sendMarker: call._sendMarker,
+          onChange: call._notify);
+    }
     call._lookUpContact();
     return call;
   }
@@ -99,6 +146,14 @@ class VoipCall extends ChangeNotifier {
     final call = VoipCall._(
         callId, (data['callerNumber'] ?? 'Unknown number').toString(),
         isCaller: false, peerVerified: false);
+    call.peerSimulated = data['simulated'] == true;
+    if (call.peerSimulated) {
+      // Ready for batch clips however the call is answered; idle unless markers arrive.
+      call._batchReceiver = BatchReceiver(
+          onChange: call._notify, onFirstMarker: call._batchStarted);
+    }
+    debugPrint('[VS] incoming call $callId simulated=${call.peerSimulated} '
+        'batchReceiver=${call._batchReceiver != null} autoAnswer=${BatchReceiver.armed}');
     _native.invokeMethod('setRinging', {'on': true}).ignore();
     call._runPrecheck();
     return call;
@@ -108,8 +163,8 @@ class VoipCall extends ChangeNotifier {
   Future<bool> _lookUpContact() async {
     try {
       if (!await Permission.contacts.isGranted) return false;
-      final name = await _native
-          .invokeMethod<String>('lookupContactName', {'phoneNumber': peerNumber});
+      final name = await _native.invokeMethod<String>(
+          'lookupContactName', {'phoneNumber': peerNumber});
       contactName = name ?? '';
       _notify();
       return true;
@@ -145,7 +200,8 @@ class VoipCall extends ChangeNotifier {
   bool? _verifiedFromServer;
 
   /// For incoming calls the server confirms the number; the caller's own claim is not trusted.
-  bool get numberVerified => isCaller ? peerVerified : _verifiedFromServer == true;
+  bool get numberVerified =>
+      isCaller ? peerVerified : _verifiedFromServer == true;
 
   /// Calls that are ringing for me now.
   static Stream<QuerySnapshot<Map<String, dynamic>>> incomingCalls() {
@@ -176,6 +232,25 @@ class VoipCall extends ChangeNotifier {
       debugPrint('[VS] voip call watch error: $e');
       _close('Connection to the call was lost');
     });
+  }
+
+  /// Batch receiver: answers simulated calls by itself and saves each clip.
+  Future<void> autoAccept() async {
+    autoAnswered = true;
+    debugPrint('[VS] batch receiver: call $callId answered automatically');
+    await accept();
+  }
+
+  /// Clips are arriving: this is a batch call, so the voice check is not needed (no call log).
+  void _batchStarted() {
+    final d = detector;
+    detector = null;
+    if (d != null) {
+      debugPrint(
+          '[VS] batch call: voice check stopped, clips are saved instead');
+      d.stop();
+    }
+    _notify();
   }
 
   Future<void> accept() async {
@@ -217,9 +292,8 @@ class VoipCall extends ChangeNotifier {
         throw Exception('Microphone permission is needed.');
       }
       final t = await VoipApi.token(callId);
-      final sample =
-          sampleName == null ? null : await VoipSamples.toFile(sampleName!);
       if (_closing) return;
+      final sendsTestAudio = isCaller && simulated;
 
       final engine = createAgoraRtcEngine();
       _engine = engine;
@@ -231,6 +305,10 @@ class VoipCall extends ChangeNotifier {
         onUserJoined: (_, uid, __) => _onPeerJoined(),
         onUserOffline: (_, uid, __) => hangUp('The other person left'),
         onError: (code, msg) => debugPrint('[VS] agora error $code $msg'),
+        onStreamMessage: (_, uid, streamId, data, length, sentTs) =>
+            _batchReceiver?.onMarker(data),
+        onRemoteAudioStats: (_, stats) => _onNetwork(stats),
+        onAudioVolumeIndication: (_, speakers, __, ___) => _onVolume(speakers),
         onConnectionStateChanged: (_, state, reason) {
           debugPrint('[VS] agora $state ($reason)');
           if (state == ConnectionStateType.connectionStateFailed) {
@@ -239,13 +317,20 @@ class VoipCall extends ChangeNotifier {
         },
       ));
       await engine.enableAudio();
+      // The same settings for live and simulated calls, set explicitly so they are known:
+      // default profile (Android: 32 kHz voice, up to 18 kbps), default scenario.
+      await engine.setAudioProfile(
+          profile: AudioProfileType.audioProfileDefault,
+          scenario: AudioScenarioType.audioScenarioDefault);
       await engine.setDefaultAudioRouteToSpeakerphone(false); // earpiece
       // AI noise suppression is off by default in Agora; set it explicitly so it is known.
       // Agora's standard echo/noise/gain processing (3A) stays on and cannot be read from here.
       try {
         await engine.setAINSMode(
             enabled: false, mode: AudioAinsMode.ainsModeBalanced);
-        debugPrint('[VS] agora AI noise suppression: off');
+        debugPrint('[VS] agora audio: profile default, scenario default, '
+            'AI noise suppression off, standard 3A on, '
+            'sender=${sendsTestAudio ? 'test audio track (3A on)' : 'microphone'}');
       } catch (e) {
         debugPrint('[VS] agora AI noise suppression setting failed: $e');
       }
@@ -265,31 +350,49 @@ class VoipCall extends ChangeNotifier {
           }
           if (pcm != null) {
             _recorder.add(pcm);
-            detector?.addRemoteFrame(
-                pcm, frame.samplesPerSec, frame.channels);
+            _batchReceiver?.addFrame(pcm);
+            detector?.addRemoteFrame(pcm, frame.samplesPerSec, frame.channels);
           }
         },
       );
       _observer = observer;
       engine.getMediaEngine().registerAudioFrameObserver(observer);
 
+      // Test audio replaces the microphone. Agora's echo cancellation, noise suppression and
+      // gain control run on it, as they do on a microphone.
+      int? trackId;
+      if (sendsTestAudio) {
+        trackId = await engine.getMediaEngine().createCustomAudioTrack(
+            trackType: AudioTrackType.audioTrackDirect,
+            config: const AudioTrackConfig(
+                enableLocalPlayback: false, enableAudioProcessing: true));
+      }
       await engine.joinChannel(
         token: t['token'] as String,
         channelId: t['channelId'] as String,
         uid: t['rtcUid'] as int,
-        options: const ChannelMediaOptions(
+        options: ChannelMediaOptions(
           clientRoleType: ClientRoleType.clientRoleBroadcaster,
-          publishMicrophoneTrack: true,
+          publishMicrophoneTrack: !sendsTestAudio,
+          publishCustomAudioTrack: sendsTestAudio,
+          publishCustomAudioTrackId: trackId,
           autoSubscribeAudio: true,
         ),
       );
-      if (sample != null) {
-        // Test mode: silence the microphone and publish the file instead.
-        await engine.adjustRecordingSignalVolume(0);
-        await engine.adjustAudioMixingPlayoutVolume(0);
+      if (!sendsTestAudio) {
+        // my own voice level, with voice activity, 5 times per second
+        await engine.enableAudioVolumeIndication(
+            interval: 200, smooth: 3, reportVad: true);
+      }
+      if (sendsTestAudio) {
+        _streamId = await engine.createDataStream(
+            const DataStreamConfig(syncWithAudio: true, ordered: true));
+        _pusher = ClipPusher(engine, trackId!)..start();
       }
       if (_closing) return;
-      _native.invokeMethod('setCallMode', {'on': true}).ignore();
+      // Batch calls lie on a table for hours: no proximity screen-off, the screen stays on.
+      _native.invokeMethod(
+          'setCallMode', {'on': true, 'proximity': !autoClose}).ignore();
       await _recorder.start(callId);
       _peerTimer = Timer(const Duration(seconds: 25), () {
         if (!peerJoined) hangUp('The other phone did not connect');
@@ -309,7 +412,11 @@ class VoipCall extends ChangeNotifier {
       _notify();
     });
     _notify();
-    if (await VoipSettings.detectionEnabled() == true && !_closing) {
+    if (batch == null &&
+        !autoAnswered &&
+        !(_batchReceiver?.active ?? false) &&
+        await VoipSettings.detectionEnabled() == true &&
+        !_closing) {
       detector = VoipDetector(callId, onChange: _notify, onAlert: _alert);
       await detector!.start();
     }
@@ -318,15 +425,102 @@ class VoipCall extends ChangeNotifier {
       await Future.delayed(const Duration(seconds: 2));
       if (_closing) return;
       try {
-        await _engine?.startAudioMixing(
-            filePath: await VoipSamples.toFile(sampleName!),
-            loopback: false,
-            cycle: -1);
+        final wav =
+            await File(await VoipSamples.toFile(sampleName!)).readAsBytes();
+        _pusher?.add(PcmSegment(wavToPcm16Mono(wav), loop: true));
         debugPrint('[VS] simulated caller plays $sampleName');
       } catch (e) {
         debugPrint('[VS] simulated caller failed: $e');
-        await hangUp('The test voice could not be played');
+        await hangUp('The test voice could not be played: $e');
       }
+    }
+    if (batch != null && !_closing) {
+      await Future.delayed(const Duration(seconds: 2));
+      _runBatch();
+    }
+  }
+
+  Future<void> _runBatch() async {
+    try {
+      await batch!.run(callId, _pusher!);
+      if (!_closing) await hangUp('Batch finished');
+    } catch (e) {
+      debugPrint('[VS] batch stopped: $e');
+      batch!.status =
+          'Stopped: ${e.toString().replaceFirst('Exception: ', '')}';
+      if (!_closing) await hangUp(batch!.status);
+    }
+  }
+
+  void _sendMarker(Map<String, dynamic> marker) {
+    final engine = _engine, id = _streamId;
+    if (engine == null || id == null) return;
+    final data = Uint8List.fromList(utf8.encode(jsonEncode(marker)));
+    engine
+        .sendStreamMessage(streamId: id, data: data, length: data.length)
+        .catchError((e) => debugPrint('[VS] marker not sent: $e'));
+  }
+
+  void _onNetwork(RemoteAudioStats st) {
+    network = {
+      'loss': st.audioLossRate ?? 0,
+      'frozenRate': st.frozenRate ?? 0,
+      'mos': st.mosValue ?? 0,
+      'jitter': st.jitterBufferDelay ?? 0,
+      'delay': st.networkTransportDelay ?? 0,
+      'e2e': st.e2eDelay ?? 0,
+      'quality': st.quality ?? 0,
+      'bitrate': st.receivedBitrate ?? 0,
+    };
+    debugPrint('[VS] agora net t=${seconds}s loss=${network['loss']}% '
+        'frozenRate=${network['frozenRate']}% totalFrozen=${st.totalFrozenTime}ms '
+        'mos=${network['mos']} jitterBuf=${network['jitter']}ms '
+        'netDelay=${network['delay']}ms e2e=${network['e2e']}ms '
+        'quality=${network['quality']} qoe=${st.qoeQuality} '
+        'reason=${st.qualityChangedReason} bitrate=${network['bitrate']}kbps');
+    detector?.reportNetwork(network);
+    _batchReceiver?.onNetwork(network);
+  }
+
+  void _onVolume(List<AudioVolumeInfo> speakers) {
+    for (final s in speakers) {
+      if (s.uid != 0) continue; // 0 = me
+      micLevel = (s.volume ?? 0).toDouble();
+      if (s.vad == 1 && !muted) _voicedLevels.add(s.volume ?? 0);
+      if (_voicedLevels.length > 25) {
+        _voicedLevels.removeAt(0); // about the last 5 s of my speech
+      }
+      if (++_volumeReports % 10 == 0) {
+        debugPrint('[VS] my mic level=${s.volume} vad=${s.vad} '
+            'voicedMedian=${_median()} gain=$recordingGain');
+      }
+      _checkQuiet();
+      _notify();
+    }
+  }
+
+  int _median() {
+    if (_voicedLevels.isEmpty) return 0;
+    final l = [..._voicedLevels]..sort();
+    return l[l.length ~/ 2];
+  }
+
+  /// "Your voice is very quiet": after 15 voiced reports (about 3 s of speech) with a low median.
+  /// The first time, the recording gain is raised once to [raisedGain] (Agora protects against clipping).
+  void _checkQuiet() {
+    if (_voicedLevels.length < 15) return;
+    final m = _median();
+    if (!micQuiet && m < quietLevel) {
+      micQuiet = true;
+      debugPrint('[VS] my voice is quiet (median level $m)');
+      if (recordingGain == 100 && _engine != null) {
+        recordingGain = raisedGain;
+        _engine!.adjustRecordingSignalVolume(raisedGain).then(
+            (_) => debugPrint('[VS] recording gain raised to $raisedGain'),
+            onError: (e) => debugPrint('[VS] recording gain not changed: $e'));
+      }
+    } else if (micQuiet && m >= quietLevel + 10) {
+      micQuiet = false;
     }
   }
 
@@ -354,12 +548,19 @@ class VoipCall extends ChangeNotifier {
   Future<void> hangUp([String reason = 'Call ended']) async {
     if (_closing) return;
     try {
-      await _calls.doc(callId).update({
-        'status': 'ended',
-        'endedAt': FieldValue.serverTimestamp(),
+      // Only a call that is still ringing or accepted can be ended (firestore.rules). Agora often
+      // reports "the other person left" before Firestore shows that they ended the call, so read
+      // the status first instead of writing blindly (that gave PERMISSION_DENIED in the log).
+      final ref = _calls.doc(callId);
+      await FirebaseFirestore.instance.runTransaction((tx) async {
+        final status = (await tx.get(ref)).data()?['status'];
+        if (status == 'ringing' || status == 'accepted') {
+          tx.update(ref,
+              {'status': 'ended', 'endedAt': FieldValue.serverTimestamp()});
+        }
       }).timeout(const Duration(seconds: 4));
-    } catch (_) {
-      // Already ended by the other person, or no internet.
+    } catch (e) {
+      debugPrint('[VS] voip end not saved (no internet?): $e');
     }
     await _close(reason);
   }
@@ -374,6 +575,7 @@ class VoipCall extends ChangeNotifier {
     _docSub?.cancel().ignore();
     _native.invokeMethod('setRinging', {'on': false}).ignore();
     _native.invokeMethod('setCallMode', {'on': false}).ignore();
+    _pusher?.stop();
     final engine = _engine;
     _engine = null;
     try {

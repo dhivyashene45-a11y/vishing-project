@@ -1,0 +1,26 @@
+{
+  "spoof_index": 1,
+  "id2label": {
+    "0": "bonafide",
+    "1": "spoof"
+  },
+  "threshold": 0.009727723430842161,
+  "dev_eer": 0.0766607199076503,
+  "dev_auc": 0.9611960633996844,
+  "dev_loss": 0.41776538560033155,
+  "step": 750,
+  "sample_rate": 16000,
+  "window_seconds": 4.0,
+  "trim_db": 35.0,
+  "normalize": "zero_mean_unit_var",
+  "calibrated_on": "D:\\BACHELOR\\vishing-project\\backend\\data\\splits_v3\\dev.csv",
+  "profile": "voip",
+  "source": "models/spoof_w2v2_v3/onnx/calibration.backup.json (dataset-calibrated; not yet tested on VoIP audio)",
+  "min_rms": 0.002,
+  "min_window_rms": 0.002,
+  "verdict_enabled": false,
+  "note": "Not calibrated on real VoIP audio yet: no AI verdict or alert, scores are only logged. Windows and updates quieter than RMS 0.002 (about -54 dBFS) are not scored. Poor audio is not scored either: speech-to-noise of the 6 s buffer below 12 dB, or Agora frame loss above 5% (Agora counts a freeze above 4%). Alert rule: median of the whole call, at least 20 s of good speech.",
+  "min_snr_db": 12,
+  "max_loss_pct": 5,
+  "min_good_seconds": 20
+}

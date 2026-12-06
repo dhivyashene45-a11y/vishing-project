@@ -50,10 +50,76 @@ class AlwaysAiNotCalibrated(AlwaysAi):
                                                 ("voip", AlwaysAiNotCalibrated(), False)])
 def test_alerts_only_when_calibrated(channel, det, alerts):
     s = StreamingSession(det, channel=channel)
-    out = [s.add_chunk(np.ones(2 * 16000, dtype=np.float32) * 0.1) for _ in range(8)]
+    out = [s.add_chunk(np.ones(2 * 16000, dtype=np.float32) * 0.1) for _ in range(14)]
     assert any(r.get("alert") for r in out) is alerts
     assert any(r.get("is_vishing") for r in out) is alerts
     assert s.summary()["ever_alerted"] is alerts
+
+
+def test_alert_needs_20_s_of_good_speech_and_the_call_median():
+    s = StreamingSession(AlwaysAiEnabled(), channel="voip")
+    out = [s.add_chunk(np.ones(2 * 16000, dtype=np.float32) * 0.1) for _ in range(14)]
+    first = next(i for i, r in enumerate(out) if r.get("alert"))
+    assert out[first]["good_speech_seconds"] >= 20 and out[first - 1]["good_speech_seconds"] < 20
+    assert sum(r.get("alert", False) for r in out) == 1                    # once per call
+
+
+class AlwaysHumanEnabled(AlwaysAiEnabled):
+    def analyze(self, *_a):
+        return {"risk_score": 0.01, "sufficient_audio": True, "window_scores": [], "num_windows": 2,
+                "raw_log_odds": -7.0}
+
+
+@pytest.mark.parametrize("det,final", [(AlwaysAiEnabled(), "AI likely"), (AlwaysHumanEnabled(), "Human likely"),
+                                       (AlwaysAiNotCalibrated(), "Uncertain")])
+def test_call_verdict(det, final):
+    s = StreamingSession(det, channel="voip")
+    out = [s.add_chunk(np.ones(2 * 16000, dtype=np.float32) * 0.1) for _ in range(14)]
+    scored = [r for r in out if r["status"] == "SCORED"]
+    assert all(r["call_verdict"] == "Uncertain" for r in scored if r["good_speech_seconds"] < 20)
+    assert scored[-1]["call_verdict"] == final and s.summary()["call_verdict"] == final
+
+
+class Mixed(AlwaysAiEnabled):
+    """One AI-like stretch in an otherwise human call."""
+    def __init__(self):
+        self.n = 0
+
+    def analyze(self, *_a):
+        self.n += 1
+        risk = 0.99 if self.n in (3, 4, 5) else 0.05
+        return {"risk_score": risk, "sufficient_audio": True, "window_scores": [], "num_windows": 2,
+                "raw_log_odds": 0.0}
+
+
+def test_one_ai_like_stretch_does_not_alert():
+    s = StreamingSession(Mixed(), channel="voip")
+    out = [s.add_chunk(np.ones(2 * 16000, dtype=np.float32) * 0.1) for _ in range(20)]
+    assert not any(r.get("alert") for r in out)
+    assert max(r.get("smoothed_risk_score", 0) for r in out) > 0.5       # the old 6 s rule would have fired
+
+
+class Gated(AlwaysAiEnabled):
+    def profile(self, _channel):
+        return {"verdict_enabled": True, "min_rms": 0.002, "min_snr_db": 12, "max_loss_pct": 5}
+
+
+def test_poor_audio_is_not_evidence():
+    s = StreamingSession(Gated(), channel="voip")
+    rng = np.random.default_rng(1)
+    noise = (rng.standard_normal(2 * 16000) * 0.05).astype(np.float32)   # steady noise: ~0 dB speech-to-noise
+    out = [s.add_chunk(noise) for _ in range(4)]
+    assert out[-1]["status"] == "POOR" and "noise" in out[-1]["reason"]
+    t = np.arange(2 * 16000) / 16000
+    speech = (0.2 * np.sin(2 * np.pi * 200 * t) * (np.sin(2 * np.pi * 1.5 * t) > 0)).astype(np.float32)
+    s2 = StreamingSession(Gated(), channel="voip")
+    s2.add_chunk(speech)
+    s2.set_network({"loss": 12, "mos": 300})
+    assert s2.add_chunk(speech)["status"] == "POOR" and s2.add_chunk(speech)["reason"] == "packet loss"
+    s2.set_network({"loss": 0})
+    assert s2.add_chunk(speech)["status"] == "SCORED"
+    summ = s2.summary()
+    assert summ["poor_updates"] == 2 and summ["network"]["loss_pct_max"] == 12
 
 
 @pytest.mark.parametrize("status,verdict", [("No speech", "NO SPEECH"), ("Uncertain", "UNCERTAIN"),
@@ -140,6 +206,23 @@ def test_result_is_saved_and_counted(world):
     assert r["counts"] == {"dev_real": 1, "dev_ai": 0, "test_real": 0, "test_ai": 0}
 
 
+def test_both_directions_of_a_real_call(world):
+    assert label("real1", peerSourceId="S09").status_code == 400                 # phone B did not agree
+    assert label("real1", peerSourceId="S01", peerConsent=True).status_code == 409   # same person twice
+    assert label("real1", peerSourceId="S09", peerConsent=True).status_code == 200
+    assert ev.wants_audio("real1", "alice") and ev.wants_audio("real1", "bob")
+    assert label("real2", sourceId="S09", group="test").status_code == 409      # S09 is in dev already
+    finish("real1", 31)                    # bob's session: alice's voice
+    finish("real1", 31, uid="alice")       # alice's session: bob's voice
+    finish("real1", 31, uid="alice")       # twice: saved once
+    a, b = ev.rows()
+    assert (a["direction"], a["source_id"], b["direction"], b["source_id"], b["label"]) == (
+        "caller_voice", "s01", "callee_voice", "s09", "real")
+    assert a["audio_path"] != b["audio_path"] and b["valid"] == "yes"
+    r = client.get("/api/v1/voip/eval/progress", headers={"Authorization": "Bearer good:alice"}).json()
+    assert r["counts"]["dev_real"] == 2
+
+
 def test_wrong_label_is_caught(world):
     label("ai1")                                                     # says real, but a file was played
     finish("ai1", 31)
@@ -169,10 +252,15 @@ def test_quiet_windows_are_not_scored():
     assert s.quiet_updates >= 1
 
 
-def test_voip_profile_has_no_verdict_yet():
+def test_voip_profile_uses_v4_with_verdicts():
     from app.models.wav2vec2_model import get_shared_detector
-    prof = get_shared_detector().profile("voip")
-    assert prof["verdict_enabled"] is False and prof["min_window_rms"] > 0
+    det = get_shared_detector()
+    prof = det.profile("voip")
+    assert prof["verdict_enabled"] is True and prof["min_window_rms"] > 0 and prof["min_good_seconds"] == 20
+    assert det.model_files["voip"].name == "model_fp32.onnx"            # not int8
+    assert det.model_files["voip"].parent.parent.name == "spoof_w2v2_v4"
+    assert det.model_version("voip").endswith("v4")
+    assert det.cores["voip"] is not det.cores["speaker"]
 
 
 def test_raw_values_are_reported():

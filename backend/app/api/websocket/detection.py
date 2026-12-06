@@ -79,9 +79,22 @@ async def ws_detect(websocket: WebSocket, session_id: str, sample_rate: int = 16
         while True:
             msg = await websocket.receive()
             if msg.get("type") == "websocket.disconnect":
+                logger.info("[VS] detect socket closed by the phone session=%s code=%s after %.0f s of audio",
+                            session_id, msg.get("code"), session.total_seconds)
                 break
             if msg.get("text") is not None:
-                if msg["text"].strip().lower() == "end":
+                text = msg["text"].strip()
+                if text.startswith("{"):
+                    # {"type": "net", "loss": .., "frozenRate": .., "mos": ..}: Agora remote audio stats
+                    try:
+                        info = json.loads(text)
+                        if info.get("type") == "net":
+                            session.set_network({k: v for k, v in info.items()
+                                                 if isinstance(v, (int, float)) and not isinstance(v, bool)})
+                    except (ValueError, AttributeError):
+                        pass
+                    continue
+                if text.lower() == "end":
                     await websocket.send_text(json.dumps({"type": "summary", **session.summary()}))
                     finished = True
                     break
@@ -99,13 +112,23 @@ async def ws_detect(websocket: WebSocket, session_id: str, sample_rate: int = 16
             if result["status"] == "SILENT":
                 await websocket.send_text(json.dumps({"type": "silence", **result}))
                 continue
+            if result["status"] == "POOR":
+                await websocket.send_text(json.dumps({"type": "poor", **result}))
+                continue
 
             payload = {
                 "type": "update",
-                "probability": result["smoothed_risk_score"],    # legacy key, now calibrated
+                "probability": result["call_risk_score"],        # legacy key: the call-level risk
                 "verdict": "UNCERTAIN" if not session.can_alert else "SPOOF" if result["is_vishing"] else "BONAFIDE",
+                # what the user sees: "AI likely" / "Human likely" / "Uncertain"
+                "call_verdict": result["call_verdict"],
+                "verdict_enabled": result["verdict_enabled"],
                 "risk_score": result["risk_score"],
                 "smoothed_risk_score": result["smoothed_risk_score"],
+                # whole-call decision: median of all good windows so far
+                "call_risk_score": result["call_risk_score"],
+                "good_speech_seconds": result["good_speech_seconds"],
+                "snr_db": result["snr_db"],
                 "confidence": result["confidence_level"],
                 "is_vishing": result["is_vishing"],
                 "call_seconds": result["call_seconds"],
@@ -127,10 +150,10 @@ async def ws_detect(websocket: WebSocket, session_id: str, sample_rate: int = 16
                     **payload, "type": "alert",
                     "message": "⚠️ Potential synthetic (AI-generated) voice detected!",
                 }))
-    except WebSocketDisconnect:
-        pass
-    except Exception as e:
-        print(f"Error in WebSocket: {e}")
+    except WebSocketDisconnect as e:
+        logger.info("[VS] detect socket disconnected session=%s code=%s", session_id, e.code)
+    except Exception:
+        logger.exception("[VS] detect socket error session=%s (the phone will reconnect)", session_id)
     finally:
         # A VoIP call that drops for a moment keeps its history and can reconnect
         # (idle sessions expire after 10 minutes).

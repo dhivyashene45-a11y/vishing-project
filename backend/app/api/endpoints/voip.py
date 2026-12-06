@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from ...core.firebase import current_user, get_db
 from ...core.timeutil import to_utc, utc_now
-from ...models.wav2vec2_model import MODEL_VERSION, session_store
+from ...models.wav2vec2_model import get_shared_detector, session_store
 from ...services import phone_numbers, voip_eval
 from ...services.agora_token import build_voice_token
 
@@ -87,10 +87,24 @@ def finish_call(call_id: str, body: FinishRequest | None = None, user: dict = De
     updates = result.get("updates", 0)
     alerted = result.get("ever_alerted", False)
     verdict = result.get("verdict_enabled", True)
-    status = "High" if alerted else "No speech" if not updates else "Normal" if verdict else "Uncertain"
+    call_verdict = result.get("call_verdict", "Uncertain")
+    # status keeps the old words the call history uses for colours
+    status = ("High" if alerted else "No speech" if not updates else
+              "Normal" if call_verdict == "Human likely" else "Uncertain")
     peer = call["calleeUid"] if uid == call["callerUid"] else call["callerUid"]
     seconds = max(0, int((utc_now() - to_utc(accepted_at)).total_seconds()))
     peer_number = phone_numbers.number_of(db, peer)
+    ended_at = utc_now()
+    pre_call = None
+    if uid == call.get("calleeUid"):
+        # the same check the phone showed before answering (number verified, reports by others)
+        owner = phone_numbers.owner_of(db, call.get("callerNumber", ""))
+        verified = bool(owner and owner["uid"] == call.get("callerUid") and owner["verified"])
+        pre_call = phone_numbers.precheck(verified, phone_numbers.report_count(db, call.get("callerNumber", "")))
+    try:
+        threshold = float(get_shared_detector().profile("voip")["threshold"])
+    except Exception:
+        threshold = None
     ref.set({
         "ownerUid": uid,
         "userEmail": user.get("email") or "",
@@ -107,17 +121,34 @@ def finish_call(call_id: str, body: FinishRequest | None = None, user: dict = De
         "confidenceScore": result.get("peak_risk_score", 0.0),
         "analysesCount": updates,
         "alertTimeSeconds": result.get("alert_wall_seconds"),
-        "riskTimeline": [{"t": x["t"], "risk": x["risk"]} for x in result.get("risk_timeline", [])],
-        "modelVersion": MODEL_VERSION,
+        # one entry per scored update: call-level risk, the newest window's margin (log-odds minus the
+        # threshold's log-odds), audio quality. Used for the timeline and the explanation.
+        "riskTimeline": [{k: x.get(k) for k in ("t", "risk", "window_margin", "good_seconds", "snr_db")}
+                         | {"loss": (x.get("net") or {}).get("loss")} for x in result.get("risk_timeline", [])],
+        "threshold": threshold,
+        "callStartedAt": to_utc(accepted_at),
+        "callEndedAt": ended_at,
+        "preCallRisk": pre_call,
+        "direction": "outgoing" if uid == call.get("callerUid") else "incoming",
+        "modelVersion": result.get("model_version") or get_shared_detector().model_version("voip"),
         "calibrationProfile": "voip",
         "simulated": bool(call.get("simulated", False)),
         "duration": f"{seconds // 60:02d}:{seconds % 60:02d}",
         "autoDropped": False,
-        "terminationReason": ("AI voice suspected in several checks in a row." if alerted else
+        "callVerdict": "Uncertain" if not updates else call_verdict,     # AI likely / Human likely / Uncertain
+        "terminationReason": ("AI likely: the median score of the call passed the threshold "
+                              "after at least 20 s of clear speech." if alerted else
                               "No voice was analysed." if not updates else
-                              "No AI voice alert." if verdict else
+                              "Human likely: no AI voice alert after at least 20 s of clear speech."
+                              if call_verdict == "Human likely" else
+                              "Uncertain: less than 20 s of clear speech was analysed." if verdict else
                               "Uncertain: the VoIP check is not calibrated yet. Scores were logged only."),
         "quietUpdates": result.get("quiet_updates", 0),
+        "poorAudioUpdates": result.get("poor_updates", 0),
+        "goodSpeechSeconds": result.get("good_speech_seconds", 0),
+        "callRiskScore": result.get("call_risk_score"),
+        "alertRule": result.get("alert_rule", ""),
+        "network": result.get("network"),
         "timestamp": firestore.SERVER_TIMESTAMP,
     })
     voip_eval.save_result(call_id, call, uid, session, result, status)
@@ -132,6 +163,9 @@ class EvalLabel(BaseModel):
     fileName: str = Field(default="", max_length=120)
     group: Literal["dev", "test"]
     consent: bool
+    # real calls: the person on phone B, if they agreed too; their voice is saved as a second sample
+    peerSourceId: str = Field(default="", pattern=r"^[A-Za-z0-9 _.-]{0,40}$")
+    peerConsent: bool = False
 
 
 def eval_caller(user: dict = Depends(current_user)) -> dict:
@@ -147,8 +181,11 @@ def eval_label(req: EvalLabel, user: dict = Depends(eval_caller)):
         raise HTTPException(status_code=400, detail="The speaker must agree to the recording.")
     if (req.label == "ai") != bool(req.fileName):
         raise HTTPException(status_code=400, detail="AI calls need a file. Real calls must not have one.")
+    if req.peerSourceId.strip() and not req.peerConsent:
+        raise HTTPException(status_code=400, detail="The person on phone B must agree to the recording.")
     problem = voip_eval.save_label(req.callId, user["uid"], {
-        "label": req.label, "source_id": req.sourceId, "file_name": req.fileName, "group": req.group})
+        "label": req.label, "source_id": req.sourceId, "file_name": req.fileName, "group": req.group,
+        "peer_source_id": req.peerSourceId.strip() if req.peerConsent else ""})
     if problem:
         raise HTTPException(status_code=409, detail=problem)
     return {"success": True}

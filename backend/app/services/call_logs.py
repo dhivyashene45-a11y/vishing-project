@@ -70,4 +70,5 @@ def to_row(log: dict) -> dict:
         "number_verified": log.get("peerNumberVerified"),
         "simulated": bool(log.get("simulated", False)),
         "alert_seconds": log.get("alertTimeSeconds"),
+        "call_verdict": log.get("callVerdict"),          # AI likely / Human likely / Uncertain (VoIP)
     }
