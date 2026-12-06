@@ -63,25 +63,27 @@ if (isset($pending_notifications) && is_array($pending_notifications)) {
             <span>Call Analysis</span>
         </a>
 
-        <!-- Evidence Cards -->
-        <a href="evidence_cards.php"
-           class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition <?= $current_page == 'evidence_cards.php' ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'; ?>">
-            <i class="fa-solid fa-shield-halved w-5 text-center"></i>
-            <span>Evidence Cards</span>
+        <!-- Cases, custody, audit -->
+        <a href="cases.php"
+           class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition <?= ($current_page == 'cases.php' || $current_page == 'case.php') ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'; ?>">
+            <i class="fa-solid fa-folder-open w-5 text-center"></i>
+            <span>Cases</span>
         </a>
-
-        <!-- Hash Check -->
-        <a href="live_verify.php"
-           class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition <?= $current_page == 'live_verify.php' ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'; ?>">
-            <i class="fa-solid fa-microscope w-5 text-center"></i>
-            <span>Hash Check</span>
+        <a href="custody_log.php"
+           class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition <?= ($current_page == 'custody_log.php') ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'; ?>">
+            <i class="fa-solid fa-link w-5 text-center"></i>
+            <span>Chain of Custody</span>
         </a>
-
+        <a href="audit.php"
+           class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition <?= ($current_page == 'audit.php') ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'; ?>">
+            <i class="fa-solid fa-clipboard-list w-5 text-center"></i>
+            <span>Audit Trail</span>
+        </a>
         <!-- Forensic Report -->
         <a href="report.php"
            class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition <?= $current_page == 'report.php' ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'; ?>">
             <i class="fa-solid fa-file-lines w-5 text-center"></i>
-            <span>Forensic Report</span>
+            <span>User Summary</span>
         </a>
 
         <!-- Model Status -->

@@ -133,6 +133,27 @@ include 'templates/header.php';
                         </table>
                     </div>
                 <?php endif; ?>
+
+                <?php if ($rejectedRequests): ?>
+                <div class="bg-[#111625] rounded-xl border border-slate-800/80 p-5 mt-6">
+                    <h2 class="text-base font-bold text-slate-200 mb-1">Declined (user is still sharing)</h2>
+                    <p class="text-xs text-slate-500 mb-3">You declined these users. They still share with you, so you can accept them. If they share again, they come back as pending.</p>
+                    <?php foreach ($rejectedRequests as $req): ?>
+                    <div class="flex items-center justify-between border-t border-slate-800/60 py-3">
+                        <span class="font-mono text-sm text-slate-300"><?= htmlspecialchars($req['userEmail'] ?? '') ?></span>
+                        <form method="POST" action="permissions.php">
+                            <?= csrfField() ?>
+                            <input type="hidden" name="doc_id" value="<?= htmlspecialchars($req['doc_id'] ?? '') ?>">
+                            <button type="submit" name="action" value="accept"
+                                    onclick="return confirm('Accept this user now?');"
+                                    class="px-3.5 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 text-xs font-semibold hover:bg-emerald-600/30 transition">
+                                <i class="fa-solid fa-check mr-1"></i> Accept
+                            </button>
+                        </form>
+                    </div>
+                    <?php endforeach; ?>
+                </div>
+                <?php endif; ?>
             </div>
         </main>
     </div>

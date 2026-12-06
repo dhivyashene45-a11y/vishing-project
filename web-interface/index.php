@@ -367,10 +367,10 @@ include 'templates/header.php';
                                     <input type="hidden" name="doc_id" value="<?= htmlspecialchars($case['doc_id']) ?>">
                                     <input type="hidden" name="action" value="reject">
                                     <button type="submit"
-                                            onclick="return confirm('Close this case? You can no longer see this user\'s calls.');"
-                                            title="Delete Authorized Case"
-                                            class="px-2.5 py-2 rounded-lg bg-rose-500/10 text-rose-400 border border-rose-500/30 hover:bg-rose-500/25 transition text-xs font-mono cursor-pointer">
-                                        <i class="fa-solid fa-trash-can"></i>
+                                            onclick="return confirm('Stop reviewing this user? You will no longer see their calls until they share again and you accept. Nothing is deleted: cases, evidence and custody records stay.');"
+                                            title="Stop reviewing this user (nothing is deleted)"
+                                            class="px-2.5 py-2 rounded-lg bg-amber-500/10 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition text-xs font-mono cursor-pointer">
+                                        <i class="fa-solid fa-ban"></i> Stop
                                     </button>
                                 </form>
                             </div>

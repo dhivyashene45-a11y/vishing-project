@@ -1,18 +1,9 @@
 <?php
+// One case as a ZIP: calls.csv, calls.json, custody.json + manifest.json with the SHA-256 of each file.
 require_once '../config.php';
 checkInvestigatorAuth();
-$case = getCase($_GET['id'] ?? '');
-if (!$case) {
-    http_response_code(404);
-    exit('Case not found.');
+$id = strtoupper(trim((string)($_GET['id'] ?? '')));
+if (!preg_match('/^[A-Z0-9-]{1,40}$/', $id) || !backendDownload('GET', 'export?case_id=' . rawurlencode($id))) {
+    http_response_code(502);
+    exit('Export not made: ' . htmlspecialchars(backendError() ?: 'unknown case'));
 }
-header('Content-Type: application/json');
-header('Content-Disposition: attachment; filename="Custody_' . $case['case_id'] . '.json"');
-echo json_encode([
-    'exported_at' => utcNow(),
-    'exported_at_shown' => showUnixTime(time()),
-    'exported_by' => $_SESSION['investigator_email'],
-    'case'        => $case,
-    'custody'     => [],
-    'note'        => 'No custody events have been recorded for this case.',
-], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);

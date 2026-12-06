@@ -37,6 +37,12 @@ include 'templates/header.php';
                     <?php else: ?>
                     <div class="flex justify-between gap-6 py-2 border-b border-slate-800/40"><span class="text-slate-400">Version</span><span class="font-mono text-slate-200 break-all"><?= htmlspecialchars((string)($m['model']['model_version'])) ?></span></div>
                     <div class="flex justify-between gap-6 py-2 border-b border-slate-800/40"><span class="text-slate-400">File</span><span class="font-mono text-slate-200 break-all"><?= htmlspecialchars((string)($m['model']['model_file'])) ?></span></div>
+                    <?php foreach (($m['model']['models'] ?? []) as $name => $model): ?>
+                    <div class="flex justify-between gap-6 py-2 border-b border-slate-800/40"><span class="text-slate-400">Model: <?= htmlspecialchars($name) ?> channel</span><span class="font-mono text-slate-200 break-all"><?= htmlspecialchars((string)$model) ?></span></div>
+                    <?php endforeach; ?>
+                    <?php if (!empty($m['model']['voip_profile'])): $vp = $m['model']['voip_profile']; ?>
+                    <div class="flex justify-between gap-6 py-2 border-b border-slate-800/40"><span class="text-slate-400">VoIP rule</span><span class="font-mono text-slate-200 break-all">median of the call, at least <?= (int)$vp['min_good_seconds'] ?> s clear speech; not scored below <?= (int)$vp['min_snr_db'] ?> dB SNR or above <?= (int)$vp['max_loss_pct'] ?>% loss; verdicts <?= $vp['verdict_enabled'] ? 'on' : 'off' ?></span></div>
+                    <?php endif; ?>
                     <?php foreach ($m['model']['calibration_profiles'] as $name => $t): ?>
                     <div class="flex justify-between gap-6 py-2 border-b border-slate-800/40"><span class="text-slate-400">Threshold: <?= htmlspecialchars($name) ?></span><span class="font-mono text-slate-200 break-all"><?= htmlspecialchars((string)(round($t, 4))) ?></span></div>
                     <?php endforeach; endif; ?>

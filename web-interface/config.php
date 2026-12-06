@@ -10,7 +10,7 @@ if (session_status() === PHP_SESSION_NONE) {
 // =========================================================================
 // CONFIGURATION
 // =========================================================================
-define('BACKEND_API_URL', 'http://localhost:8000'); // Pointed to FastAPI (Port 8000)
+define('BACKEND_API_URL', getenv('VS_BACKEND_URL') ?: 'http://localhost:8000'); // FastAPI backend
 define('BACKEND_WS_URL', 'ws://localhost:8000');
 
 function checkInvestigatorAuth() {
@@ -29,11 +29,11 @@ function checkInvestigatorAuth() {
  * Asks the backend to check an investigator's email and password.
  * If the backend cannot be reached, nobody is logged in.
  */
-function investigatorLogin(string $email, string $password): array {
+function investigatorLogin(string $email, string $password, string $code = ''): array {
     $ch = curl_init(BACKEND_API_URL . '/api/v1/investigator/login');
     curl_setopt_array($ch, [
         CURLOPT_POST           => true,
-        CURLOPT_POSTFIELDS     => json_encode(['email' => $email, 'password' => $password]),
+        CURLOPT_POSTFIELDS     => json_encode(['email' => $email, 'password' => $password, 'code' => $code]),
         CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_TIMEOUT        => 15,
@@ -51,6 +51,9 @@ function investigatorLogin(string $email, string $password): array {
     }
     if ($code === 503) {
         return ['ok' => false, 'message' => 'Investigator login is not ready on the backend (see backend/.env.example).'];
+    }
+    if (in_array($code, [401, 403, 429], true) && !empty($json['detail']) && is_string($json['detail'])) {
+        return ['ok' => false, 'message' => $json['detail']];
     }
     return ['ok' => false, 'message' => 'Invalid credentials or unauthorized investigator account.'];
 }
@@ -79,33 +82,76 @@ function backendRequest(string $method, string $path, ?array $body = null): ?arr
     $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $json = is_string($response) ? json_decode($response, true) : null;
     if ($code !== 200 || !is_array($json)) {
+        $detail = is_array($json) && is_string($json['detail'] ?? null) ? $json['detail'] : '';
         $GLOBALS['backend_error'] = $code === 0
             ? 'The backend is not reachable, so no data can be shown.'
-            : "The backend refused the request (HTTP $code), so no data can be shown.";
+            : ($detail ?: "The backend refused the request (HTTP $code), so no data can be shown.");
+        if ($code === 401) {                       // session ended (e.g. backend restart): log in again
+            unset($_SESSION['investigator_logged_in']);
+        }
         return null;
     }
     return $json;
+}
+
+/**
+ * Passes a file from the backend (PDF report, ZIP export) to the browser, with its SHA-256 header.
+ * Returns false (and sets backend_error) if the backend refused.
+ */
+function backendDownload(string $method, string $path): bool {
+    $ch = curl_init(BACKEND_API_URL . '/api/v1/investigator/' . $path);
+    $headers = [];
+    curl_setopt_array($ch, [
+        CURLOPT_CUSTOMREQUEST  => $method,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT        => 60,
+        CURLOPT_HTTPHEADER     => ['Authorization: Bearer ' . ($_SESSION['investigator_id_token'] ?? '')],
+        CURLOPT_HEADERFUNCTION => function ($ch, $line) use (&$headers) {
+            $parts = explode(':', $line, 2);
+            if (count($parts) === 2) $headers[strtolower(trim($parts[0]))] = trim($parts[1]);
+            return strlen($line);
+        },
+    ]);
+    $body = curl_exec($ch);
+    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    if ($code !== 200 || !is_string($body)) {
+        $json = is_string($body) ? json_decode($body, true) : null;
+        $GLOBALS['backend_error'] = $code === 0 ? 'The backend is not reachable.'
+            : ($json['detail'] ?? "The backend refused the request (HTTP $code).");
+        return false;
+    }
+    foreach (['content-type', 'content-disposition', 'x-report-sha256', 'x-report-content-sha256', 'x-export-sha256'] as $h) {
+        if (isset($headers[$h])) header(ucwords($h, '-') . ': ' . $headers[$h]);
+    }
+    header('Content-Length: ' . strlen($body));
+    echo $body;
+    return true;
+}
+
+/** The last error text from the backend, for a message on the page. */
+function backendError(): string {
+    return (string)($GLOBALS['backend_error'] ?? '');
+}
+
+function e($v): string {
+    return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
+}
+
+function verdictText(array $c): string {
+    return $c['call_verdict'] ?? null ?: $c['verdict'];
 }
 
 function showRisk($risk): string {
     return $risk === null ? '—' : $risk . '%';
 }
 
-function showHash(?string $hash): string {
-    return $hash ?: 'No hash';
-}
-
-function verdictClass(string $verdict): string {
-    return $verdict === 'SPOOF' ? 'text-red-400' : ($verdict === 'AUTHENTIC' ? 'text-emerald-400' : 'text-slate-400');
-}
-
-/** Hides most of a number (used for calls that were not flagged). */
 /** ' (verified number)' / ' (not verified)' for in-app calls, '' for SIM calls. */
 function numberBadge(array $c): string {
     if (($c['channel'] ?? '') !== 'voip' || !array_key_exists('number_verified', $c) || $c['number_verified'] === null) return '';
     return $c['number_verified'] ? ' (verified number)' : ' (not verified)';
 }
 
+/** Hides most of a number (used for calls that were not flagged). */
 function maskNumber(string $phone): string {
     $len = strlen($phone);
     return $len <= 6 ? str_repeat('*', $len) : substr($phone, 0, 4) . str_repeat('*', $len - 6) . substr($phone, -2);
@@ -153,18 +199,6 @@ function getForensicCalls($userEmail = 'All users', $onlySpoofed = true): array 
         $calls[] = $c;
     }
     return $calls;
-}
-
-function getForensicCasesMap($userEmail = 'All users'): array {
-    return array_column(getForensicCalls($userEmail, true), null, 'doc_id');
-}
-
-/** One authorized call, or null. */
-function getCase($docId): ?array {
-    foreach (getForensicCalls('All users', false) as $c) {
-        if ($c['doc_id'] === $docId || $c['case_id'] === $docId) return $c;
-    }
-    return null;
 }
 
 /** Protects accept/reject buttons from being triggered by another website. */
