@@ -1,20 +1,31 @@
-fastapi==0.104.1
-uvicorn==0.24.0
-sqlalchemy==2.0.23
-passlib==1.7.4
-pyotp==2.9.0
-python-multipart==0.0.6
-torch==2.1.0
-torchaudio==2.1.0
-transformers==4.35.0
-datasets==2.14.6
-librosa==0.10.0
-soundfile==0.12.1
-onnxruntime==1.15.0
-optimum==1.14.0
-pydantic==2.5.0
-python-jose==3.3.0
-bcrypt==4.0.1
+# Versions match the venv the tests were run with (Python 3.14).
+# torch: install the CUDA build from https://pytorch.org if a GPU is used (venv: 2.11.0+cu128).
+
+# API server
+fastapi==0.141.1
+uvicorn==0.52.3
+pydantic==2.13.4
+python-multipart==0.0.32
 python-dotenv
 firebase-admin
 requests
+pyotp==2.10.0
+reportlab==5.0.0
+
+# Detection (ONNX runtime inference)
+numpy==2.5.5
+scipy==1.18.0
+onnxruntime==1.28.0
+soundfile==0.14.0
+librosa==1.0.0
+
+# Training, export and evaluation scripts
+torch==2.11.0
+transformers==4.57.6
+scikit-learn==1.9.0
+pandas==3.0.5
+matplotlib==3.11.1
+
+# Tests (FastAPI TestClient needs httpx)
+pytest==9.2.0
+httpx==0.28.1
