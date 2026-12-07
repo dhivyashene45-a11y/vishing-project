@@ -107,9 +107,17 @@ function withTestFilter(string $path): string {
     return includeTestData() ? $path : $path . (str_contains($path, '?') ? '&' : '?') . 'include_test=false';
 }
 
+/** The sidebar's Refresh button adds ?refresh=1 to the page: the backend then skips its 30 s cache. */
+function withRefresh(string $method, string $path): string {
+    if ($method !== 'GET' || !isset($_GET['refresh'])) {
+        return $path;
+    }
+    return $path . (str_contains($path, '?') ? '&' : '?') . 'fresh=true';
+}
+
 /** Calls the backend as the logged-in investigator. Returns null on any error. */
 function backendRequest(string $method, string $path, ?array $body = null): ?array {
-    $ch = curl_init(BACKEND_API_URL . '/api/v1/investigator/' . withTestFilter($path));
+    $ch = curl_init(BACKEND_API_URL . '/api/v1/investigator/' . withRefresh($method, withTestFilter($path)));
     $headers = ['Authorization: Bearer ' . ($_SESSION['investigator_id_token'] ?? '')];
     $options = [
         CURLOPT_CUSTOMREQUEST  => $method,

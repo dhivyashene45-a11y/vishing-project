@@ -26,6 +26,7 @@ for p in BASE.glob("*firebase-adminsdk*.json"):
     os.environ.setdefault("GOOGLE_APPLICATION_CREDENTIALS", str(p))
 
 from firebase_admin import auth  # noqa: E402
+from google.cloud.firestore_v1.base_query import FieldFilter  # noqa: E402
 
 from app.core.firebase import get_db, investigator_uids  # noqa: E402
 from app.services import forensics as fx  # noqa: E402
@@ -67,7 +68,7 @@ def main():
     except auth.UserNotFoundError:
         pass
 
-    grants = [d.to_dict() for d in db.collection("access_grants").where("granted", "==", True).stream()]
+    grants = [d.to_dict() for d in db.collection("access_grants").where(filter=FieldFilter("granted", "==", True)).stream()]
     to_old = sum((g.get("investigatorEmail") or "").lower() == old for g in grants)
     to_new = sum((g.get("investigatorEmail") or "").lower() == new for g in grants)
     print(f"Users sharing now : {to_old} with the old address, {to_new} with the new address")

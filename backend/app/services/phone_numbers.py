@@ -10,6 +10,7 @@ import os
 import re
 
 from firebase_admin import firestore
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 from ..core.timeutil import utc_now
 
@@ -38,7 +39,7 @@ def _index(db):
 
 def number_of(db, uid: str) -> dict | None:
     """{'number', 'verified'} for this account, or None."""
-    for d in _index(db).where("uid", "==", uid).stream():
+    for d in _index(db).where(filter=FieldFilter("uid", "==", uid)).stream():
         return {"number": d.id, "verified": bool((d.to_dict() or {}).get("verified"))}
     return None
 
@@ -60,7 +61,7 @@ def register(db, uid: str, number: str, verified: bool) -> str | None:
             if other["uid"] != uid and (other.get("verified") or not verified):
                 return "This number is already registered to another account."
         # one number per account: free the old number
-        for d in _index(db).where("uid", "==", uid).stream(transaction=tx):
+        for d in _index(db).where(filter=FieldFilter("uid", "==", uid)).stream(transaction=tx):
             if d.id != number:
                 tx.delete(d.reference)
         tx.set(ref, {"uid": uid, "verified": verified, "updatedAt": utc_now()})
@@ -75,7 +76,7 @@ def run(db, work):
 
 
 def unregister(db, uid: str) -> None:
-    for d in _index(db).where("uid", "==", uid).stream():
+    for d in _index(db).where(filter=FieldFilter("uid", "==", uid)).stream():
         d.reference.delete()
 
 

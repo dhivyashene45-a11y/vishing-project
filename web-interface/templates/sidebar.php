@@ -104,6 +104,17 @@ if (isset($pending_notifications) && is_array($pending_notifications)) {
 
     </nav>
 
+    <!-- Refresh: reloads this page with fresh data (the backend otherwise reuses its list for 30 s) -->
+    <?php $refresh_query = http_build_query(array_merge(array_diff_key($_GET, ['refresh' => 1]), ['refresh' => 1])); ?>
+    <div class="px-4 pt-3 border-t border-slate-800/60">
+        <a id="refresh-data" href="<?= htmlspecialchars($current_page . '?' . $refresh_query) ?>"
+           class="w-full flex items-center justify-between text-xs text-slate-400 hover:text-slate-200 transition"
+           title="Data is refreshed automatically once a minute while the page is open">
+            <span>Refresh data</span>
+            <i class="fa-solid fa-rotate-right"></i>
+        </a>
+    </div>
+
     <!-- Include test data (test accounts from backend/seed_test_data.py) -->
     <form method="POST" action="test_data.php" class="px-4 py-3 border-t border-slate-800/60">
         <?= csrfField() ?>

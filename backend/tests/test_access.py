@@ -8,6 +8,7 @@ import app.api.endpoints.investigator as inv
 import app.api.endpoints.otp as otp
 import app.core.firebase as fb
 import main
+from app.services import investigator_cache
 from app.services.call_logs import to_row
 from fake_firestore import FakeDb, Tx
 
@@ -51,7 +52,9 @@ def world(monkeypatch):
 
 
 def grant(db, uid, granted=True, to="inv@x.org"):
+    """Stands in for fx.record_consent, which also empties the dashboard cache."""
     db.store["access_grants"][uid] = {"granted": granted, "investigatorEmail": to, "userEmail": USERS.get(uid)}
+    investigator_cache.clear()
 
 
 def ids(resp):

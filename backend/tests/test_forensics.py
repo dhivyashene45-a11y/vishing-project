@@ -220,3 +220,19 @@ def test_totp_codes(world):
     assert sess.verify_code(world, "inv", "000000" if code != "000000" else "111111") == "wrong code"
     assert sess.verify_code(world, "inv", code) is None
     assert sess.verify_code(world, "inv", code) == "code already used"
+
+
+def test_call_list_is_cached_but_access_changes_show_at_once(world):
+    """The dashboard list is served from a 30 s cache; fresh=true, sharing and decisions bypass it."""
+    share_and_accept("alice")
+    calls = lambda q="": sorted(r["doc_id"] for r in client.get("/api/v1/investigator/calls" + q, headers=INV).json())
+    assert calls() == ["a1"]
+    world.store["call_logs"]["a2"] = dict(VOIP_LOG)          # written straight to Firestore (no invalidation)
+    assert calls() == ["a1"]                                  # cached
+    assert calls("?fresh=true") == ["a1", "a2"]               # manual refresh reads Firestore
+    # Opening a call never uses the cache.
+    assert client.get("/api/v1/investigator/calls/a2", headers=INV).status_code == 200
+    # Withdrawing consent empties the list at once, not after 30 s.
+    client.post("/api/v1/sharing", json={"granted": False}, headers={"Authorization": "Bearer good:alice"})
+    assert calls() == []
+    assert client.get("/api/v1/investigator/calls/a1", headers=INV).status_code == 404

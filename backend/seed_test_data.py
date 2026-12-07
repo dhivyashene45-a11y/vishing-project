@@ -389,6 +389,7 @@ def apply(now: datetime) -> None:
 # ---------------------------------------------------------------- remove
 def remove() -> None:
     from firebase_admin import auth
+    from google.cloud.firestore_v1.base_query import FieldFilter
 
     from app.core.firebase import get_db
     from app.services import phone_numbers as pn
@@ -401,12 +402,12 @@ def remove() -> None:
         n[what] += 1
 
     def tagged(coll):
-        return list(db.collection(coll).where("test_seed", "==", True).stream())
+        return list(db.collection(coll).where(filter=FieldFilter("test_seed", "==", True)).stream())
 
     for case in tagged("cases"):
         cid = case.id
         for coll in ("evidence", "custody", "case_notes"):
-            for d in db.collection(coll).where("case_id", "==", cid).stream():
+            for d in db.collection(coll).where(filter=FieldFilter("case_id", "==", cid)).stream():
                 delete(d.reference, coll)
         for meta in (f"evidence_{cid}", f"custody_{cid}", f"notes_{cid}"):
             db.collection("forensic_meta").document(meta).delete()
@@ -416,7 +417,7 @@ def remove() -> None:
             delete(d.reference, coll)
     for i in range(1, N_USERS + 1):
         uid, number = UID(i), user(i)["number"]
-        for d in db.collection("consent_events").where("uid", "==", uid).stream():
+        for d in db.collection("consent_events").where(filter=FieldFilter("uid", "==", uid)).stream():
             delete(d.reference, "consent_events")
         db.collection("forensic_meta").document(f"consent_{uid}").delete()
         for coll in ("access_grants", "investigator_decisions", "users"):

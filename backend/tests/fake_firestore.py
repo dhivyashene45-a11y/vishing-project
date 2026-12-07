@@ -36,7 +36,9 @@ class Query:
     def document(self, key):
         return Doc(self.store, self.name, key)
 
-    def where(self, field, op, value):
+    def where(self, field=None, op=None, value=None, *, filter=None):
+        assert filter is not None and field is None, "use where(filter=FieldFilter(...)) like the backend"
+        field, op, value = filter.field_path, filter.op_string, filter.value
         assert op == "=="
         return Query(self.store, self.name, (*self.tests, (field, value)))
 

@@ -67,6 +67,18 @@ document.addEventListener("DOMContentLoaded", function () {
 
   let seenAlertIds = new Set(JSON.parse(localStorage.getItem('seenAlertIds') || '[]'));
 
+  // Poll at most once a minute, only while the page is visible. The time of the last poll is
+  // shared by all dashboard tabs (localStorage), so several open tabs do not multiply the reads.
+  const POLL_MS = 60000;
+  const lastPoll = () => Number(localStorage.getItem('alertLastPoll') || 0);
+
+  function pollIfDue(force) {
+    if (document.visibilityState !== 'visible') return;
+    if (!force && Date.now() - lastPoll() < POLL_MS) return;
+    localStorage.setItem('alertLastPoll', String(Date.now()));
+    pollInterceptedCalls();
+  }
+
   function pollInterceptedCalls() {
     fetch('alert-poller.php')
       .then(response => response.json())
@@ -112,7 +124,9 @@ document.addEventListener("DOMContentLoaded", function () {
     }, 10000);
   }
 
-  // Poll every 3 seconds
-  setInterval(pollInterceptedCalls, 3000);
-  pollInterceptedCalls();
+  // Check every 5 s whether a poll is due (no request unless 60 s have passed and the page is visible).
+  setInterval(() => pollIfDue(false), 5000);
+  document.addEventListener('visibilitychange', () => pollIfDue(false));
+  // After the Refresh button the page has just read fresh data; the poll then uses that.
+  pollIfDue(new URLSearchParams(location.search).has('refresh'));
 });

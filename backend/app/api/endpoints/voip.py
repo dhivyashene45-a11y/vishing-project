@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from ...core.firebase import current_user, get_db
 from ...core.timeutil import to_utc, utc_now
 from ...models.wav2vec2_model import get_shared_detector, session_store
-from ...services import phone_numbers, voip_eval
+from ...services import investigator_cache, phone_numbers, voip_eval
 from ...services.agora_token import build_voice_token
 
 router = APIRouter()
@@ -161,6 +161,7 @@ def finish_call(call_id: str, body: FinishRequest | None = None, user: dict = De
                              (body.contactName if body else "") or "")
     status = record["status"]
     ref.set(record | {"timestamp": firestore.SERVER_TIMESTAMP})
+    investigator_cache.clear()          # new call: the dashboard list is out of date
     voip_eval.save_result(call_id, call, uid, session, result, status)
     return {"logId": ref.id, "status": status}
 

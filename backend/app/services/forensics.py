@@ -21,7 +21,10 @@ import statistics
 import threading
 from datetime import datetime
 
+from google.cloud.firestore_v1.base_query import FieldFilter
+
 from ..core.timeutil import evidence_hash, utc_iso, utc_now
+from . import investigator_cache
 
 CASE_STATUSES = ("open", "under review", "closed")
 CONSENT_SCOPE = ["call logs", "detection results", "risk timeline"]      # never audio
@@ -74,7 +77,7 @@ def verify_chain(entries: list) -> dict:
 
 
 def _stream(db, collection: str, field: str, value) -> list:
-    return [s.to_dict() | {"id": s.id} for s in db.collection(collection).where(field, "==", value).stream()]
+    return [s.to_dict() | {"id": s.id} for s in db.collection(collection).where(filter=FieldFilter(field, "==", value)).stream()]
 
 
 # ------------------------------------------------------------------ audit trail
@@ -104,6 +107,7 @@ def record_consent(db, uid: str, email: str, granted: bool, investigator_email: 
     db.collection("access_grants").document(uid).set({
         "granted": granted, "userEmail": email, "investigatorEmail": investigator_email,
         "updatedAt": utc_now(), "scope": CONSENT_SCOPE if granted else [], **(tags or {})})
+    investigator_cache.clear()          # the dashboard must see the change at once
     return event
 
 

@@ -17,6 +17,7 @@ import requests
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from firebase_admin import auth
+from google.cloud.firestore_v1.base_query import FieldFilter
 from pydantic import BaseModel, Field
 
 from ...core import investigator_session as sess
@@ -24,6 +25,7 @@ from ...core.firebase import current_investigator, get_db, investigator_uids
 from ...core.timeutil import to_utc, utc_iso, utc_now
 from ...models.wav2vec2_model import BACKEND_DIR, get_shared_detector
 from ...services import forensics as fx
+from ...services import investigator_cache
 from ...services import mailer
 from ...services.call_logs import to_row, user_call_logs
 
@@ -162,7 +164,7 @@ def _account(uid: str):
 
 def _granted(db, investigator: dict) -> dict:
     mine = (investigator.get("email") or "").lower()
-    return {d.id: d.to_dict() for d in db.collection("access_grants").where("granted", "==", True).stream()
+    return {d.id: d.to_dict() for d in db.collection("access_grants").where(filter=FieldFilter("granted", "==", True)).stream()
             if mine and (d.to_dict().get("investigatorEmail") or "").lower() == mine}
 
 
@@ -199,16 +201,28 @@ def _rows(db, case: dict) -> list:
 
 
 def _accepted(db, investigator: dict, include_test: bool = True) -> dict:
+    """Always read from Firestore: used for access checks."""
     return {c["doc_id"]: c for c in _cases(db, investigator, include_test) if c["status"] == "accepted"}
 
 
+def _overview(db, investigator: dict, include_test: bool, fresh: bool) -> tuple[list, dict]:
+    """Cases and the calls of accepted users, cached for investigator_cache.CACHE_SECONDS.
+    Only for the list pages and the alert poller; fresh=True reads Firestore again."""
+    key = (id(db), investigator.get("uid"), (investigator.get("email") or "").lower(), include_test)
+    hit = None if fresh else investigator_cache.get(key)
+    if hit is None:
+        cases = _cases(db, investigator, include_test)
+        hit = investigator_cache.put(key, (cases, {c["doc_id"]: _rows(db, c) for c in cases
+                                                   if c["status"] == "accepted"}))
+    return hit
+
+
 @router.get("/investigator/requests")
-def list_requests(include_test: bool = True, user: dict = Depends(current_investigator)):
-    db = get_db()
-    cases = _cases(db, user, include_test)
+def list_requests(include_test: bool = True, fresh: bool = False, user: dict = Depends(current_investigator)):
+    cases, calls = _overview(get_db(), user, include_test, fresh)
     for c in cases:
         # No call information, not even counts, before the request is accepted.
-        rows = _rows(db, c) if c["status"] == "accepted" else []
+        rows = calls.get(c["doc_id"], [])
         c["totalCalls"] = len(rows)
         c["spoofedCalls"] = sum(r["is_spoofed"] for r in rows)
     return cases
@@ -221,18 +235,20 @@ def decide(uid: str, body: Decision, user: dict = Depends(current_investigator))
         raise HTTPException(status_code=404, detail="This user is not sharing with you.")
     db.collection("investigator_decisions").document(uid).set({
         "status": body.status, "decidedBy": user["uid"], "decidedAt": utc_now()})
+    investigator_cache.clear()
     fx.audit(db, user, f"request {body.status}", target=uid)
     return {"status": body.status}
 
 
 @router.get("/investigator/calls")
-def list_calls(email: Optional[str] = None, include_test: bool = True,
+def list_calls(email: Optional[str] = None, include_test: bool = True, fresh: bool = False,
                user: dict = Depends(current_investigator)):
     db = get_db()
+    cases, calls = _overview(db, user, include_test, fresh)
     rows = []
-    for c in _accepted(db, user, include_test).values():
-        if not email or c["userEmail"].lower() == email.lower():
-            rows += _rows(db, c)
+    for c in cases:
+        if c["status"] == "accepted" and (not email or c["userEmail"].lower() == email.lower()):
+            rows += calls[c["doc_id"]]
     fx.audit(db, user, "view call list", target=email or "all users", detail=f"{len(rows)} calls")
     return sorted(rows, key=lambda r: str(r["timestamp"] or ""), reverse=True)
 

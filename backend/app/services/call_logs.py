@@ -1,6 +1,8 @@
 """Reading call_logs for one user, and turning a log into an honest dashboard row."""
 from datetime import datetime
 
+from google.cloud.firestore_v1.base_query import FieldFilter
+
 from ..core.timeutil import utc_iso
 
 
@@ -19,9 +21,9 @@ def user_call_logs(db, uid: str, email: str | None, email_verified: bool) -> lis
     only if the email is verified: otherwise anyone could register someone else's address.
     """
     ref = db.collection("call_logs")
-    found = {d.id: _plain(d) for d in ref.where("ownerUid", "==", uid).stream()}
+    found = {d.id: _plain(d) for d in ref.where(filter=FieldFilter("ownerUid", "==", uid)).stream()}
     if email and email_verified:
-        for d in ref.where("userEmail", "==", email).stream():
+        for d in ref.where(filter=FieldFilter("userEmail", "==", email)).stream():
             log = _plain(d)
             if log.get("ownerUid") in (None, "", uid):
                 found.setdefault(d.id, log)

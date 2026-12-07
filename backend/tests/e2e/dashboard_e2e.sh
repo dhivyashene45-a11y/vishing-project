@@ -54,6 +54,8 @@ check "TC11 user sees the request accepted" 'grep -q "\"decision\":\"accepted\""
 # ---- TC12 dashboard pages
 page calls.php calls.html
 check "TC12 call list with verdict and MYT/UTC times" 'grep -q "AI likely" "$OUT/calls.html" && grep -q "MYT (" "$OUT/calls.html"'
+page "calls.php?refresh=1" calls_refresh.html
+check "TC12 Refresh button reloads the list with fresh data" 'grep -q "Refresh data" "$OUT/calls.html" && grep -q "AI likely" "$OUT/calls_refresh.html"'
 page "calls.php?number=0123&verdict=AI+likely&min_risk=50&from=2026-12-07&to=2026-12-07" f.html
 check "TC12 call filters (number, verdict, risk, date)" '[ "$(grep -c "forensics.php?id=" "$OUT/f.html")" = 1 ]'
 page "forensics.php?id=voip_c1_alice" an.html
