@@ -176,12 +176,13 @@ The median is 20.4 s. The live rule needs 20 s of good speech, so almost all of 
 ## 3. Functional test cases
 
 **Automated suites:**
-Latest run, after the fixes of 2026-12-08 and the removal of window reuse:
-- Backend tests (pytest): **113 of 113 passed**. This is 112 earlier tests plus the new quota-message test. The two window-reuse tests were removed together with window reuse.
+Latest run (2026-12-08), after the dashboard cache, the 1000 close code and the switch to `where(filter=...)`:
+- Backend tests (pytest): **114 of 114 passed**. This is 112 earlier tests, the quota-message test and a test that the dashboard's 30 s call-list cache is bypassed by Refresh and emptied at once when a user withdraws consent. The two window-reuse tests were removed together with window reuse.
 - Firestore security-rule checks in the emulator: **336 of 336 passed**.
-- Dashboard end-to-end, `tests/e2e/dashboard_e2e.sh`: **59 of 59 checks passed**. It runs the real FastAPI app on in-memory Firestore, PHP's server and curl, with no real data or mail.
-- Flutter unit tests: **20 of 20 passed**. These are 14 earlier tests, the rewritten smoke test (now 2 tests) and 4 tests for the error-message helper.
+- Dashboard end-to-end, `tests/e2e/dashboard_e2e.sh`: **60 of 60 checks passed** (59 earlier plus the Refresh button). It runs the real FastAPI app on in-memory Firestore, PHP's server and curl, with no real data or mail.
+- Flutter unit tests: **21 of 21 passed**. These are 14 earlier tests, the rewritten smoke test (now 2 tests), 4 tests for the error-message helper and 1 test that ending a call closes the live-check socket with code 1000.
 
+Before that, after the fixes of 2026-12-08: pytest 113/113, rules 336/336, dashboard 59/59, Flutter 20/20.
 First run (2026-12-07), before the fixes: pytest 112/112, rules 336/336, dashboard 57/59 (TC18 failed), Flutter 14/15 (TC20 failed).
 
 **Status values:**
