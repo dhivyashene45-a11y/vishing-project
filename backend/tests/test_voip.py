@@ -255,6 +255,54 @@ def test_finish_without_analysis_and_for_outsiders(ended):
     assert client.post("/api/v1/voip/calls/e1/finish").status_code == 401
 
 
+def _speechlike(seconds, sr=16000, seed=0):
+    """Voiced harmonics with a 4 Hz syllable rhythm and a little noise: passes the speech gates."""
+    rng = np.random.default_rng(seed)
+    t = np.arange(int(seconds * sr)) / sr
+    f0 = 140 + 20 * np.sin(2 * np.pi * 0.7 * t)
+    phase = 2 * np.pi * np.cumsum(f0) / sr
+    voice = sum(np.sin(k * phase) / k for k in range(1, 8))
+    env = np.clip(np.sin(2 * np.pi * 4 * t), 0, None) ** 2
+    return (0.1 * voice * env + 0.002 * rng.standard_normal(len(t))).astype(np.float32)
+
+
+@needs_model
+def test_window_cache_keeps_the_decision_and_runs_the_model_less(monkeypatch):
+    """The older window of an update covers the audio of the previous update's newest window (within
+    10 ms) and reuses its score. The decision uses only the newest windows, so it must not change."""
+    det = get_shared_detector()
+    core = det.cores.get("voip", det.core)
+    runs = {"n": 0}
+    real = core._score_window
+
+    def counted(w):
+        runs["n"] += 1
+        return real(w)
+    monkeypatch.setattr(core, "_score_window", counted)
+    audio = _speechlike(30)
+    chunks = [audio[i:i + 32000] for i in range(0, len(audio), 32000)]
+    got = {}
+    for name in ("cache", "no cache"):
+        s = StreamingSession(det, channel="voip")
+        if name == "no cache":
+            s.window_cache = None
+        runs["n"] = 0
+        out = [s.add_chunk(c) for c in chunks]
+        got[name] = (out, runs["n"], s.summary(), list(s.margins))
+    (a, runs_a, sum_a, m_a), (b, runs_b, sum_b, m_b) = got["cache"], got["no cache"]
+    scored = [r for r in a if r["status"] == "SCORED"]
+    assert len(scored) >= 10
+    assert m_a == m_b                                                  # newest-window scores
+    for ra, rb in zip(a, b):
+        for k in ("status", "call_risk_score", "call_verdict", "is_vishing", "alert", "good_speech_seconds"):
+            assert ra.get(k) == rb.get(k), k
+    for k in ("call_verdict", "call_risk_score", "ever_alerted", "alert_time_seconds", "good_speech_seconds"):
+        assert sum_a[k] == sum_b[k], k
+    assert sum(r.get("cached_windows", 0) for r in a) > 0
+    assert sum(w["reused"] for r in scored for w in r["window_scores"]) == sum(r["cached_windows"] for r in scored)
+    assert runs_a < runs_b
+
+
 def test_quota_reached_gives_503_and_a_clear_message(monkeypatch):
     """Firestore RESOURCE_EXHAUSTED (daily quota used up): HTTP 503 with a plain message, and the live
     check's socket closes with 1013 (try again later) and the same message."""
@@ -274,3 +322,22 @@ def test_quota_reached_gives_503_and_a_clear_message(monkeypatch):
         with client.websocket_connect("/ws/detect/c?channel=voip", headers=AUTH):
             pass
     assert closed.value.code == 1013 and closed.value.reason == QUOTA_MESSAGE
+
+
+@needs_model
+def test_voip_websocket_sends_reused_windows_as_json(monkeypatch):
+    """Updates where a window is reused must still go out as plain JSON (no numpy numbers)."""
+    monkeypatch.setattr(detection, "is_in_active_call", lambda *_: True)
+    pcm = (_speechlike(16) * 32767).astype("<i2").tobytes()
+    with client.websocket_connect("/ws/detect/s3?channel=voip&dtype=int16&sample_rate=16000", headers=AUTH) as ws:
+        msgs = []
+        for i in range(0, len(pcm), 64000):                   # 2 s chunks, as the phone sends them
+            ws.send_bytes(pcm[i:i + 64000])
+            msgs.append(ws.receive_json())
+            if msgs[-1]["type"] == "alert":
+                msgs.append(ws.receive_json())
+        ws.send_text("end")
+        ws.receive_json()
+    updates = [m for m in msgs if m["type"] == "update"]
+    assert any(m["cached_windows"] >= 1 for m in updates)
+    assert all(sum(w["reused"] for w in m["windows"]) == m["cached_windows"] for m in updates)
