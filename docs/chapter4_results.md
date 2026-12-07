@@ -7,7 +7,7 @@ Reproduce (from `backend/`):
 
 ```
 ..\venv\Scripts\python.exe chapter4_baselines.py --workers 6     # part 1, about 1 h (features and v4 scores cached in data/chapter4/)
-..\venv\Scripts\python.exe chapter4_latency.py                   # part 2, about 12 min; close other programs first
+..\venv\Scripts\python.exe chapter4_latency.py                   # part 2, about 6 min; close other programs first
 ..\venv\Scripts\python.exe -m pytest tests -v                    # part 3: backend tests
 bash tests/e2e/dashboard_e2e.sh data/chapter4/e2e                # part 3: dashboard end-to-end (needs XAMPP PHP)
 ..\venv\Scripts\python.exe ..\rules_tests\test_rules.py <cloud-firestore-emulator.jar>   # part 3: Firestore rules (needs Java)
@@ -120,16 +120,9 @@ On dev, all three baselines reach a window AUC of 0.97–0.98. On test they fall
 - The WebSocket test used the real FastAPI app (`main.py`, VoIP channel with the v4 model and the live profile). Only the Firebase sign-in check and the "are you in this call" Firestore check were replaced.
 - Eight Agora test calls (4 real, 4 AI) were streamed in real time, as the phone does it: one 2 s int16 chunk every 2 s.
 
-**The PC's speed changed between the runs.** The latency script was run twice, with the same inference code. Other programs (Spotify, Chrome, VS Code) were open, and their load could not be controlled.
+**The PC's speed changed between the runs.** Run 1 (2026-12-07) measured per-window inference at p50 199 ms. A later run (2026-12-08), with Spotify, Chrome and VS Code open, measured 351–421 ms for the same code. The numbers below are from run 1. For final thesis numbers, run `chapter4_latency.py` again with other programs closed.
 
-| Run | Per-window inference p50 / p95 | Notes |
-|---|---|---|
-| 1 (2026-12-07, quieter PC) | **199 / 228 ms** (200 windows) | before window reuse; round trip p50 397 ms |
-| 2 (2026-12-08, busier PC) | 421 / 499 ms before the calls, 351 / 416 ms after | window reuse on vs off, compared side by side |
-
-Use run 1 for the absolute speed of the model. Use run 2 only for comparisons *within* it: in run 2 both setups ran in turn, under the same load. For final thesis numbers, run `chapter4_latency.py` again with other programs closed.
-
-### Per-window inference (normalise + ONNX run, one 4 s window), run 1
+### Per-window inference (normalise + ONNX run, one 4 s window)
 
 | Measure | Value |
 |---|---|
@@ -144,60 +137,37 @@ Use run 1 for the absolute speed of the model. Use run 2 only for comparisons *w
 
 ### WebSocket round trip (2 s chunk sent → JSON reply received)
 
-**Run 1 (before window reuse):** 148 updates, p50 **397 ms**, p95 456 ms, max 544 ms. Replies without a model run (buffering, silence, poor audio) took p50 8 ms.
+| Reply | n | p50 | p95 | max |
+|---|---|---|---|---|
+| **update** (model ran) | **148** | **397 ms** | **456 ms** | **544 ms** |
+| buffering / silence / poor (no model run) | 10 | 8 ms | 11 ms | 13 ms |
 
-**Why it was about twice one inference:** each update scores the 6 s buffer as two 4 s windows with a 2 s hop, so it runs ONNX twice. The older window covers almost the same audio as the newest window of the previous update.
+The round trip is about twice one inference. Each update scores the 6 s buffer as two 4 s windows (2 s hop), so it runs ONNX twice.
 
-**Window reuse (added on 2026-12-08).**
-- **The rule.** When the older window starts within 160 samples (10 ms) of the previous update's newest window, in call time, it takes that score instead of running the model again.
-- **An exact (byte-identical) cache is not possible.** The 35 dB trim always drops the last 80 samples of the 6 s buffer, so the two windows never contain exactly the same samples. On 1,389 windows of 40 test calls, an exact cache hit once.
-- **The verdict is unaffected.** The call verdict, the alert and the call risk use only the *newest* window of each update.
-  - Checked on all 98 Agora test calls (1,763 updates): every verdict, alert, call risk and alert time was identical with and without reuse.
-  - Also covered by a unit test.
-- **What it changes.** Reuse affects only the *instant* and *smoothed* risk shown during the call, and the per-window list.
-  - Across 1,071 reused windows, the reused score differed from a fresh run on the 5–10 ms shifted window by:
-    - median 0.03 log-odds;
-    - more than 1 log-odds in 8 % of cases, and more than 3 in 3 %;
-    - at most 14.7 log-odds.
-  - On 4 of 1,763 updates the instant risk fell on the other side of 0.5.
-  - v4 is therefore sensitive to a few milliseconds of shift on some windows.
-  - Each reused window is marked `"reused": true` in the window list, so this stays traceable.
-
-**Run 2: the same 8 calls, streamed to two servers in turn (reuse on / off), under the same load:**
-
-| Setup | Updates | Round trip p50 | p95 | max | Model runs per update |
-|---|---|---|---|---|---|
-| Reuse off | 148 | 714 ms | 916 ms | 937 ms | 1.90 |
-| **Reuse on (live)** | 148 | **662 ms** | 888 ms | 931 ms | 1.55 |
-| – updates that reused a window | 51 | 374 ms | 480 ms | 491 ms | 1.00 |
-| – updates that reused nothing | 97 | 709 ms | 894 ms | 931 ms | 1.85 |
-| buffering / silence / poor (both) | 10 each | 6–9 ms | 11–12 ms | 12 ms | 0 |
-
-**Effect of reuse:**
-- When a window is reused, the update costs one inference instead of two.
-- Only 51 of the 281 windows in these calls (18 %) lined up within 10 ms; on all 98 test calls it was 914 of 3,397 (27 %). When the start of the buffer is quiet, the trim cuts it and the windows shift.
-- Overall, the median round trip drops by about 7 % (714 → 662 ms), not by half.
-- Scoring only the newest window, which is all the decision uses, would halve the work for every update. It would change what the instant risk means, though, so it has not been done.
+**Window reuse was tested and removed.**
+- **What was tested:** reusing the previous update's score for the overlapping window.
+- **Why it saved little:** the 35 dB trim shifts the windows. It always drops the buffer's last 80 samples, and more when the start of the buffer is quiet. So only 18–27 % of windows lined up within 10 ms, and the median round trip dropped by only about 7 % (714 → 662 ms in a side-by-side run).
+- **Why it was removed:** a reused score is not exactly the score of the window it is logged for. It differed by more than 1 log-odds in 8 % of reused windows. To keep every logged score reproducible from the saved audio, each update again scores both windows. The verdict, alert and call risk were unaffected either way.
+- The measurements are kept in `data/chapter4/reuse_test_latency.md`.
 
 ### Time to first verdict (first audio sample → first "Human likely" / "AI likely")
 
-| Run | Calls | Audio before the verdict | Wall clock to verdict (median, range) | Verdicts |
-|---|---|---|---|---|
-| 1 | 4 real + 4 AI | 20 s each | 20.4 s (20.4–20.5 s) | all correct |
-| 2, reuse on | 4 real + 4 AI | 20 s each | 20.7 s (20.4–20.8 s) | all correct |
-| 2, reuse off | 4 real + 4 AI | 20 s each | 20.7 s (20.6–20.9 s) | all correct |
+| Calls | Audio before the verdict | Wall clock to verdict | Verdicts |
+|---|---|---|---|
+| 4 real (ASVspoof bonafide) | 20 s each | 20.4–20.5 s | 4 × Human likely |
+| 4 AI (ASVspoof A08, A10) | 20 s each | 20.4–20.5 s | 4 × AI likely |
 
-The live rule needs 20 s of good speech, so almost all of this time is waiting for audio. The processing part is the round trip of the last chunk, 0.4–0.9 s depending on the PC's load.
+The median is 20.4 s. The live rule needs 20 s of good speech, so almost all of this time is waiting for audio. Processing adds about 0.4 s, which is the round trip of the last chunk.
 
-**Limitation:** the 8 calls are all ASVspoof clips, chosen as the first test calls of at least 30 s. The per-call lists are in `data/chapter4/latency.md` (run 2) and `latency_raw.csv`.
+**Limitation:** the 8 calls are all ASVspoof clips, chosen as the first test calls of at least 30 s. The per-call lists are in `data/chapter4/latency.md` and `latency_raw.csv` (overwritten by each new run).
 
 ---
 
 ## 3. Functional test cases
 
 **Automated suites:**
-Latest run, after the fixes of 2026-12-08:
-- Backend tests (pytest): **115 of 115 passed**. This is 112 earlier tests plus 3 new ones: the quota message, window reuse keeping the decision, and reused windows sent as JSON.
+Latest run, after the fixes of 2026-12-08 and the removal of window reuse:
+- Backend tests (pytest): **113 of 113 passed**. This is 112 earlier tests plus the new quota-message test. The two window-reuse tests were removed together with window reuse.
 - Firestore security-rule checks in the emulator: **336 of 336 passed**.
 - Dashboard end-to-end, `tests/e2e/dashboard_e2e.sh`: **59 of 59 checks passed**. It runs the real FastAPI app on in-memory Firestore, PHP's server and curl, with no real data or mail.
 - Flutter unit tests: **20 of 20 passed**. These are 14 earlier tests, the rewritten smoke test (now 2 tests) and 4 tests for the error-message helper.
@@ -252,11 +222,7 @@ First run (2026-12-07), before the fixes: pytest 112/112, rules 336/336, dashboa
 
 1. **Quota message (TC18): fixed on 2026-12-08** (backend, dashboard and app); see TC18.
 2. **Flutter smoke test (TC20): rewritten on 2026-12-08**; see TC20.
-3. **Window reuse: added on 2026-12-08.**
-   - The verdict is unchanged.
-   - It saves fewer model runs than expected: 18–27 % of windows are reused, and the round trip drops by about 7 %.
-   - The displayed instant risk can differ from a fresh score; reused windows are marked.
-   - Scoring only the newest window would cut the work by half for every update. That would change the meaning of the instant risk, so it is not done without approval.
-4. **A bug found and fixed while measuring.** In the first version of window reuse, the reused-window count was a numpy integer. JSON could not encode it, so the WebSocket dropped the call on any update that reused a window. It was caught by the latency run before any commit, and a test was added (`test_voip_websocket_sends_reused_windows_as_json`).
+3. **Window reuse: tested and removed on 2026-12-08.** It saved only about 7 % of the round trip, because the 35 dB trim shifts the windows. Reused scores are not exactly reproducible from the saved audio, so it was removed; see section 2.
+4. **The `cached_windows` JSON bug** found while testing reuse went away with reuse.
 5. **The dashboard e2e is not in the pytest suite.** It needs PHP, so it is a separate script, `backend/tests/e2e/dashboard_e2e.sh`.
 6. **Latency numbers depend on the PC's load** (199 vs 351–421 ms per window). Re-run with other programs closed for the final thesis numbers.

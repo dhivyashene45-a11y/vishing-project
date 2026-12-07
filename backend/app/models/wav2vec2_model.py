@@ -176,14 +176,11 @@ class VoiceSpoofDetector:
         out["model_version"] = MODEL_VERSION
         return out
 
-    def analyze(self, waveform: np.ndarray, sample_rate: int, channel: str = DEFAULT_CHANNEL,
-                cache: dict | None = None, offset: int | None = None) -> dict:
-        """cache, offset: a live session's window-score cache (see SpoofDetector.analyze_array)."""
+    def analyze(self, waveform: np.ndarray, sample_rate: int, channel: str = DEFAULT_CHANNEL) -> dict:
         prof = self.profile(channel)
         core = self.cores.get(channel, self.core)
         out = self._compat(core.analyze_array(waveform, sample_rate, float(prof["threshold"]),
-                                              float(prof.get("min_window_rms", 0.0)), cache=cache,
-                                              offset=offset))
+                                              float(prof.get("min_window_rms", 0.0))))
         out["calibration_profile"] = channel
         out["model_version"] = self.model_version(channel)
         return out
@@ -256,10 +253,6 @@ class StreamingSession:
         self.alpha = ema_alpha
         self.alert_consecutive = alert_consecutive
         self.buf = np.zeros(0, dtype=np.float32)
-        # score of the previous update's newest window: the window that overlaps it is not re-run
-        # (None = score every window, as before)
-        self.window_cache: dict | None = {}
-        self.samples_seen = 0
         self.total_seconds = 0.0
         self.ema: float | None = None
         self.consecutive = 0
@@ -310,7 +303,6 @@ class StreamingSession:
             if sample_rate != SR:
                 x = _resample(x, sample_rate)
             self.total_seconds += len(x) / SR
-            self.samples_seen += len(x)
             if self.audio is not None and self.audio_samples < 180 * SR:
                 self.audio.append(x)
                 self.audio_samples += len(x)
@@ -340,8 +332,7 @@ class StreamingSession:
                         "snr_db": None if snr is None else round(snr, 1), "loss": loss,
                         "call_seconds": round(self.total_seconds, 2), "calibration_profile": self.channel}
 
-            res = self.det.analyze(self.buf, SR, self.channel, cache=self.window_cache,
-                                   offset=self.samples_seen - len(self.buf))
+            res = self.det.analyze(self.buf, SR, self.channel)
             if res["num_windows"] == 0:                   # every window was too quiet
                 self.quiet_updates += 1
                 self.consecutive = 0

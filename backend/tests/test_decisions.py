@@ -30,7 +30,7 @@ class AlwaysAi:
     def profile(self, _channel):
         return {}
 
-    def analyze(self, *_a, **_k):
+    def analyze(self, *_a):
         return {"risk_score": 0.999, "sufficient_audio": True, "window_scores": [], "num_windows": 2,
                 "raw_log_odds": 7.0}
 
@@ -65,7 +65,7 @@ def test_alert_needs_20_s_of_good_speech_and_the_call_median():
 
 
 class AlwaysHumanEnabled(AlwaysAiEnabled):
-    def analyze(self, *_a, **_k):
+    def analyze(self, *_a):
         return {"risk_score": 0.01, "sufficient_audio": True, "window_scores": [], "num_windows": 2,
                 "raw_log_odds": -7.0}
 
@@ -85,7 +85,7 @@ class Mixed(AlwaysAiEnabled):
     def __init__(self):
         self.n = 0
 
-    def analyze(self, *_a, **_k):
+    def analyze(self, *_a):
         self.n += 1
         risk = 0.99 if self.n in (3, 4, 5) else 0.05
         return {"risk_score": risk, "sufficient_audio": True, "window_scores": [], "num_windows": 2,

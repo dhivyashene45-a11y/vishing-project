@@ -3,12 +3,11 @@ Chapter 4 latency: VoIP channel, v4 fp32 ONNX on CPU.
 
 1. Per-window inference: SpoofDetector._score_window (normalise + ONNX run), 4 threads as in the backend,
    on 4 s Agora test windows (data/splits_v4/test.csv), after 5 warm-up runs.
-2. WebSocket round trip: the real FastAPI app (main.py) is started twice with uvicorn on localhost, once as it
-   runs live (window reuse on) and once with window reuse off. Only sign-in and the "are you in this call"
-   Firestore check are replaced (no Firebase token on this PC); the streaming code, the voip profile and the
-   model are the live ones. Each Agora test call is streamed to both servers, one after the other (order
-   alternating), like the phone does it: 2 s int16 chunks, one every 2 s (real time). Both setups therefore see
-   the same PC load. Round trip = chunk sent -> reply received.
+2. WebSocket round trip: the real FastAPI app (main.py) is started with uvicorn on localhost. Only sign-in and
+   the "are you in this call" Firestore check are replaced (no Firebase token on this PC); the streaming code,
+   the voip profile and the model are the live ones. Agora test calls are streamed like the phone does it:
+   2 s int16 chunks, one every 2 s (real time). Round trip = chunk sent -> reply received.
+   Each update scores the 6 s buffer as two 4 s windows (2 s hop), as in the live app.
 3. Time to first verdict: from the first audio sample of the call (wall clock) to the first update whose
    call verdict is not "Uncertain".
 
@@ -29,25 +28,17 @@ import numpy as np
 import soundfile as sf
 
 OUT = Path("data/chapter4")
-PORTS = {"reuse on (live)": 8765, "reuse off": 8766}
+PORTS = {"live": 8765}
 V4 = ("models/spoof_w2v2_v4/onnx/model_fp32.onnx", "models/spoof_w2v2_v4/onnx/calibration.json")
 
 
-def serve(port, reuse):
+def serve(port):
     import uvicorn
     import main
     import app.api.websocket.detection as d
-    from app.models import wav2vec2_model as wm
     d.verify_bearer = lambda header: {"uid": "latency-test", "email": ""}
     d.is_in_active_call = lambda call_id, uid: True
     d.wants_audio = lambda call_id, uid: False
-    if not reuse:
-        init = wm.StreamingSession.__init__
-
-        def no_reuse(self, *a, **k):
-            init(self, *a, **k)
-            self.window_cache = None
-        wm.StreamingSession.__init__ = no_reuse
     uvicorn.run(main.app, host="127.0.0.1", port=port, log_level="warning")
 
 
@@ -113,7 +104,7 @@ async def stream(call, idx, port, setup):
                 first_verdict = (got - t0, (k + 1) * 2.0, verdict)
             res.append({"setup": setup, "call": call["clip_id"], "label": call["label"], "chunk": k + 1,
                         "type": m["type"], "rtt_ms": 1000 * (got - sent), "verdict": verdict,
-                        "windows": len(m.get("windows") or []), "reused": m.get("cached_windows", 0)})
+                        "windows": len(m.get("windows") or [])})
         await ws.send("end")
         await ws.recv()
     return res, first_verdict
@@ -133,12 +124,11 @@ def wait_for(port):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--serve", type=int, help="internal: run a server on this port")
-    ap.add_argument("--no-reuse", action="store_true", help="internal: server without window reuse")
     ap.add_argument("--windows", type=int, default=200)
     ap.add_argument("--calls", type=int, default=4, help="real and AI calls each")
     a = ap.parse_args()
     if a.serve:
-        return serve(a.serve, not a.no_reuse)
+        return serve(a.serve)
     OUT.mkdir(parents=True, exist_ok=True)
 
     load_s, first_ms, inf, det = inference(a.windows)
@@ -148,15 +138,14 @@ def main():
     try:
         for setup, port in PORTS.items():
             log = open(OUT / f"latency_server_{port}.log", "w", encoding="utf-8")
-            cmd = [sys.executable, __file__, "--serve", str(port)] + (["--no-reuse"] if setup == "reuse off" else [])
+            cmd = [sys.executable, __file__, "--serve", str(port)]
             servers.append(subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT))
         for port in PORTS.values():
             wait_for(port)
         calls = pick_calls(a.calls)
         raw, firsts = [], []
-        order = list(PORTS.items())
         for i, c in enumerate(calls):
-            for setup, port in (order if i % 2 == 0 else order[::-1]):
+            for setup, port in PORTS.items():
                 r, fv = asyncio.run(stream(c, i, port, setup))
                 raw += r
                 firsts.append((setup, c, fv))
@@ -173,7 +162,7 @@ def main():
     L = ["# Latency (VoIP channel, v4 fp32 ONNX, CPU)", "",
          f"Machine: {cpu}, {platform.system()} {platform.release()}, Python {platform.python_version()}, "
          f"onnxruntime {onnxruntime.__version__}, 4 intra-op threads (backend setting). Server and client on the same PC "
-         "(localhost), so phone-to-server network time is not included. Other programs were open as usual.", "",
+         "(localhost), so phone-to-server network time is not included.", "",
          "## 1. Per-window inference (normalise + ONNX run, one 4 s window)", "",
          "| Measure | Before the calls | After the calls |", "|---|---|---|",
          f"| Windows timed | {len(inf)} (after 5 warm-up runs) | {len(inf_after)} |",
@@ -183,39 +172,33 @@ def main():
          f"| Model load (once per server process) | {load_s:.1f} s | |",
          f"| First inference after load (cold) | {first_ms:.0f} ms | |", "",
          "## 2. WebSocket round trip (2 s int16 chunk sent -> JSON reply received)", "",
-         f"Calls streamed in real time: {len(calls)} Agora test calls ({a.calls} real, {a.calls} AI), each to both servers.", "",
-         "| Setup | Reply type | n | p50 | p95 | max | Model runs per update |", "|---|---|---|---|---|---|---|"]
+         f"Calls streamed in real time: {len(calls)} Agora test calls ({a.calls} real, {a.calls} AI).", "",
+         "| Reply type | n | p50 | p95 | max | Model runs per update |", "|---|---|---|---|---|---|"]
     for setup in PORTS:
         rs = [r for r in raw if r["setup"] == setup]
         groups = [("update (model ran)", [r for r in rs if r["type"] == "update"])]
-        if setup.startswith("reuse on"):
-            groups += [("  update, a window reused", [r for r in rs if r["type"] == "update" and r["reused"]]),
-                       ("  update, nothing reused", [r for r in rs if r["type"] == "update" and not r["reused"]])]
         groups.append(("buffering / silence / poor (no model run)", [r for r in rs if r["type"] != "update"]))
         for title, g in groups:
             v = [r["rtt_ms"] for r in g]
             if v:
-                runs = np.mean([r["windows"] - r["reused"] for r in g]) if g[0]["type"] == "update" else 0
-                L.append(f"| {setup} | {title} | {len(v)} | {pct(v, 50):.0f} ms | {pct(v, 95):.0f} ms | "
+                runs = np.mean([r["windows"] for r in g]) if g[0]["type"] == "update" else 0
+                L.append(f"| {title} | {len(v)} | {pct(v, 50):.0f} ms | {pct(v, 95):.0f} ms | "
                          f"{max(v):.0f} ms | {runs:.2f} |")
-    on = [r for r in raw if r["setup"].startswith("reuse on") and r["type"] == "update"]
-    L += ["", f"Windows scored with reuse on: {sum(r['windows'] for r in on)}, of which "
-          f"{sum(r['reused'] for r in on)} reused from the previous update."]
     L += ["", "## 3. Time to first verdict (first audio sample -> first 'Human likely' / 'AI likely')", "",
-          "| Setup | Call | Label | Audio received before the verdict | Wall clock to verdict | Verdict |",
-          "|---|---|---|---|---|---|"]
+          "| Call | Label | Audio received before the verdict | Wall clock to verdict | Verdict |",
+          "|---|---|---|---|---|"]
     for setup, c, f in firsts:
-        L.append(f"| {setup} | {c['clip_id']} | {c['label']} | " +
+        L.append(f"| {c['clip_id']} | {c['label']} | " +
                  (f"{f[1]:.0f} s | {f[0]:.1f} s | {f[2]} |" if f else "- | - | none |"))
     for setup in PORTS:
         w = [f[0] for s_, _, f in firsts if s_ == setup and f]
         if w:
-            L.append(f"\nMedian wall clock to first verdict, {setup}: {np.median(w):.1f} s (range {min(w):.1f}-{max(w):.1f} s).")
+            L.append(f"\nMedian wall clock to first verdict: {np.median(w):.1f} s (range {min(w):.1f}-{max(w):.1f} s).")
     L += ["", "The verdict needs 20 s of good speech (live rule), so most of this time is waiting for audio; "
           "the processing part is the round trip of the last chunk."]
     (OUT / "latency.md").write_text("\n".join(L) + "\n", encoding="utf-8")
     with open(OUT / "latency_raw.csv", "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, ["setup", "call", "label", "chunk", "type", "rtt_ms", "verdict", "windows", "reused"])
+        w = csv.DictWriter(f, ["setup", "call", "label", "chunk", "type", "rtt_ms", "verdict", "windows"])
         w.writeheader()
         w.writerows(raw)
     with open(OUT / "latency_inference_ms.csv", "w", encoding="utf-8") as f:

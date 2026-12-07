@@ -150,11 +150,9 @@ async def ws_detect(websocket: WebSocket, session_id: str, sample_rate: int = 16
                 # raw model output, before calibration (for checking the channel)
                 "raw_log_odds": result["raw_log_odds"],
                 "raw_spoof_probability": result["raw_spoof_probability"],
-                "windows": [{"p": w["spoof_probability"], "lo": w["log_odds"], "rms": w["rms"],
-                             "reused": w.get("reused", False)}
+                "windows": [{"p": w["spoof_probability"], "lo": w["log_odds"], "rms": w["rms"]}
                             for w in result["window_scores"]],
                 "quiet_windows": result["quiet_windows"],
-                "cached_windows": result.get("cached_windows", 0),
             }
             await websocket.send_text(json.dumps(payload))
             if result["alert"]:
