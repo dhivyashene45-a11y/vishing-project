@@ -9,6 +9,9 @@ from firebase_admin import auth, firestore
 
 _lock = threading.Lock()
 
+# Shown to users (HTTP 503) when Firestore refuses a request because the daily quota is used up.
+QUOTA_MESSAGE = "Daily database quota reached, try again later"
+
 
 def _ensure_app() -> None:
     with _lock:

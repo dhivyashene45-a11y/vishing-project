@@ -253,3 +253,24 @@ def test_finish_without_analysis_and_for_outsiders(ended):
     assert finish("alice", "missing").status_code == 403
     assert finish("alice", "e2").status_code == 409                 # never answered
     assert client.post("/api/v1/voip/calls/e1/finish").status_code == 401
+
+
+def test_quota_reached_gives_503_and_a_clear_message(monkeypatch):
+    """Firestore RESOURCE_EXHAUSTED (daily quota used up): HTTP 503 with a plain message, and the live
+    check's socket closes with 1013 (try again later) and the same message."""
+    from google.api_core.exceptions import ResourceExhausted
+
+    import app.api.endpoints.sharing as sharing
+    from app.core.firebase import QUOTA_MESSAGE
+
+    def quota_used_up():
+        raise ResourceExhausted("Quota exceeded.")
+    monkeypatch.setattr(sharing, "get_db", quota_used_up)
+    r = client.get("/api/v1/sharing", headers=AUTH)
+    assert r.status_code == 503 and r.json() == {"detail": QUOTA_MESSAGE}
+    assert QUOTA_MESSAGE == "Daily database quota reached, try again later"
+    monkeypatch.setattr(detection, "get_db", quota_used_up)
+    with pytest.raises(WebSocketDisconnect) as closed:
+        with client.websocket_connect("/ws/detect/c?channel=voip", headers=AUTH):
+            pass
+    assert closed.value.code == 1013 and closed.value.reason == QUOTA_MESSAGE

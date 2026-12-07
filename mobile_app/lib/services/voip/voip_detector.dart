@@ -33,6 +33,9 @@ class VoipDetector {
   int poorUpdates = 0;
   String poorReason = '';
 
+  /// The server's reason when the voice check stopped (e.g. the daily database quota).
+  String serverMessage = '';
+
   WebSocketService? _socket;
   StreamSubscription<Map<String, dynamic>>? _messages;
   Timer? _watchdog;
@@ -138,6 +141,7 @@ class VoipDetector {
         _set(DetectionState.live);
       case 'error':
         debugPrint('[VS] voip server error: ${m['message']}');
+        serverMessage = '${m['message'] ?? ''}';
         _set(DetectionState.lost);
     }
   }

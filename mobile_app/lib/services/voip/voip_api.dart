@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 import '../../config/app_config.dart';
+import '../api_error.dart';
 
 class VoipApi {
   static Future<String> idToken() async {
@@ -25,13 +26,7 @@ class VoipApi {
           body: jsonEncode(body),
         )
         .timeout(const Duration(seconds: 15));
-    final data = jsonDecode(response.body) as Map<String, dynamic>;
-    if (response.statusCode != 200) {
-      throw Exception(data['detail'] is String
-          ? data['detail']
-          : 'Server error ${response.statusCode}');
-    }
-    return data;
+    return checkedJson(response);
   }
 
   static Future<void> evalLabel(Map<String, dynamic> label) =>
@@ -42,11 +37,7 @@ class VoipApi {
       Uri.parse('${AppConfig.backendBaseUrl}/api/v1/voip/eval/progress'),
       headers: {'Authorization': 'Bearer ${await idToken()}'},
     ).timeout(const Duration(seconds: 15));
-    final data = jsonDecode(response.body) as Map<String, dynamic>;
-    if (response.statusCode != 200) {
-      throw Exception(data['detail'] ?? 'Server error');
-    }
-    return data;
+    return checkedJson(response, 'Server error');
   }
 
   /// By exact number. Returns uid, displayName, number, verified.
@@ -59,9 +50,7 @@ class VoipApi {
           '${AppConfig.backendBaseUrl}/api/v1/voip/calls/$callId/precheck'),
       headers: {'Authorization': 'Bearer ${await idToken()}'},
     ).timeout(const Duration(seconds: 10));
-    final data = jsonDecode(response.body) as Map<String, dynamic>;
-    if (response.statusCode != 200) throw Exception(data['detail']);
-    return data;
+    return checkedJson(response);
   }
 
   static Future<void> report(String number, String reason) async {
@@ -75,9 +64,7 @@ class VoipApi {
           body: jsonEncode({'number': number, 'reason': reason}),
         )
         .timeout(const Duration(seconds: 10));
-    if (response.statusCode != 200) {
-      throw Exception((jsonDecode(response.body) as Map)['detail']);
-    }
+    if (response.statusCode != 200) throw Exception(apiErrorMessage(response));
   }
 
   static Future<Map<String, dynamic>> token(String callId) =>
@@ -100,8 +87,8 @@ class VoipApi {
         headers: {'Authorization': 'Bearer ${await idToken()}'}).timeout(
         const Duration(seconds: 30));
     if (response.statusCode != 200) {
-      throw Exception('Clip ${index + 1} could not be downloaded '
-          '(${response.statusCode}).');
+      throw Exception(apiErrorMessage(response,
+          'Clip ${index + 1} could not be downloaded (${response.statusCode}).'));
     }
     return response.bodyBytes;
   }
@@ -120,11 +107,7 @@ class VoipApi {
             },
             body: pcm)
         .timeout(const Duration(seconds: 60));
-    final data = jsonDecode(response.body) as Map<String, dynamic>;
-    if (response.statusCode != 200) {
-      throw Exception(data['detail'] ?? 'Server error ${response.statusCode}');
-    }
-    return data;
+    return checkedJson(response);
   }
 
   /// How many clips of this batch phone B has uploaded.
@@ -132,21 +115,13 @@ class VoipApi {
     final response = await http.get(_batchUri('$batchId/status'),
         headers: {'Authorization': 'Bearer ${await idToken()}'}).timeout(
         const Duration(seconds: 15));
-    final data = jsonDecode(response.body) as Map<String, dynamic>;
-    if (response.statusCode != 200) {
-      throw Exception(data['detail'] ?? 'Server error');
-    }
-    return data;
+    return checkedJson(response, 'Server error');
   }
 
   static Future<Map<String, dynamic>> batchProgress() async {
     final response = await http.get(_batchUri('progress'),
         headers: {'Authorization': 'Bearer ${await idToken()}'}).timeout(
         const Duration(seconds: 15));
-    final data = jsonDecode(response.body) as Map<String, dynamic>;
-    if (response.statusCode != 200) {
-      throw Exception(data['detail'] ?? 'Server error');
-    }
-    return data;
+    return checkedJson(response, 'Server error');
   }
 }

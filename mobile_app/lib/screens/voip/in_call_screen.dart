@@ -128,7 +128,12 @@ class _InCallScreenState extends State<InCallScreen> {
               : 'Uncertain - the sound is too poor to check',
           Colors.grey
         ),
-      DetectionState.lost => ('Voice check lost connection', Colors.grey),
+      DetectionState.lost => (
+          d.serverMessage.isNotEmpty
+              ? 'Voice check stopped: ${d.serverMessage}'
+              : 'Voice check lost connection',
+          Colors.grey
+        ),
       DetectionState.live when !d.verdictEnabled => (
           'Uncertain$score',
           Colors.grey

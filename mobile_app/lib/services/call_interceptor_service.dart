@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
+import 'api_error.dart';
 
 /// Talks to the FastAPI backend (POST /api/v1/calls/analyze).
 ///
@@ -63,7 +64,8 @@ class CallInterceptorService {
       if (response.statusCode != 200) {
         debugPrint('ML API HTTP ${response.statusCode}: ${response.body}');
         return _neutral(
-            'Server error (${response.statusCode}) during analysis.',
+            apiErrorMessage(
+                response, 'Server error (${response.statusCode}) during analysis.'),
             error: true);
       }
 

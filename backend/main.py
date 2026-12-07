@@ -7,8 +7,10 @@ import tempfile
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from google.api_core.exceptions import ResourceExhausted
 from pydantic import BaseModel
 
 logging.basicConfig(level=logging.INFO)
@@ -24,7 +26,7 @@ from dotenv import load_dotenv  # noqa: E402
 load_dotenv(BASE_DIR / ".env")
 
 # Import through the package path only, so every module shares ONE loaded model.
-from app.core.firebase import current_user, get_db, verify_bearer  # noqa: E402
+from app.core.firebase import QUOTA_MESSAGE, current_user, get_db, verify_bearer  # noqa: E402
 from app.services.call_logs import user_call_logs  # noqa: E402
 from app.models.wav2vec2_model import CHANNELS, NO_VERDICT_CHANNELS, VoiceSpoofDetector, get_shared_detector  # noqa: E402
 
@@ -38,6 +40,14 @@ app = FastAPI(
                 "plus caller-ID risk signals",
     version="2.0.0",
 )
+
+
+
+@app.exception_handler(ResourceExhausted)
+async def quota_reached(_request: Request, _exc: ResourceExhausted):
+    """Firestore daily quota used up (RESOURCE_EXHAUSTED): a clear 503 instead of a bare 500."""
+    return JSONResponse(status_code=503, content={"detail": QUOTA_MESSAGE}, headers={"Retry-After": "3600"})
+
 
 app.add_middleware(
     CORSMiddleware,

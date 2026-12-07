@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
+import 'api_error.dart';
 
 /// Email codes. The backend makes, sends and checks them.
 /// The app never sees the code and never touches it in Firestore.
@@ -40,10 +41,9 @@ class OtpService {
       if (response.statusCode == 200) {
         return {'success': true};
       }
-      final detail = (jsonDecode(response.body) as Map)['detail'];
       return {
         'success': false,
-        'message': detail is String ? detail : 'Something went wrong.',
+        'message': apiErrorMessage(response, 'Something went wrong.'),
       };
     } catch (_) {
       return {'success': false, 'message': 'Could not reach the server.'};

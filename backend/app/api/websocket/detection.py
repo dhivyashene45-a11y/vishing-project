@@ -20,7 +20,9 @@ import logging
 import numpy as np
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from ...core.firebase import get_db, verify_bearer
+from google.api_core.exceptions import ResourceExhausted
+
+from ...core.firebase import QUOTA_MESSAGE, get_db, verify_bearer
 from ...services.voip_eval import wants_audio
 from ...models.wav2vec2_model import CHANNELS, DEFAULT_CHANNEL, get_shared_detector, session_store
 
@@ -57,7 +59,12 @@ async def ws_detect(websocket: WebSocket, session_id: str, sample_rate: int = 16
         except Exception:
             await websocket.close(code=1008, reason="Sign-in required")
             return
-        if not await asyncio.to_thread(is_in_active_call, session_id, user["uid"]):
+        try:
+            in_call = await asyncio.to_thread(is_in_active_call, session_id, user["uid"])
+        except ResourceExhausted:
+            await websocket.close(code=1013, reason=QUOTA_MESSAGE)     # 1013 = try again later
+            return
+        if not in_call:
             await websocket.close(code=1008, reason="You are not in this call")
             return
         key = f"{user['uid']}:{session_id}"       # nobody else can join this session
@@ -69,9 +76,12 @@ async def ws_detect(websocket: WebSocket, session_id: str, sample_rate: int = 16
         await websocket.close()
         return
     session = session_store.get(key, channel)
-    if channel == "voip" and await asyncio.to_thread(wants_audio, session_id, user["uid"]):
-        if session.audio is None:
-            session.audio = []
+    try:
+        keep_audio = channel == "voip" and await asyncio.to_thread(wants_audio, session_id, user["uid"])
+    except ResourceExhausted:
+        keep_audio = False                    # evaluation audio only; the live check goes on
+    if keep_audio and session.audio is None:
+        session.audio = []
     logger.info("[VS] detect start session=%s profile=%s", session_id, channel)
     finished = False
 

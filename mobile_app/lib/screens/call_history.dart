@@ -5,6 +5,7 @@ import '../services/call_log_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/myt_time.dart';
 import 'forensic_report_screen.dart';
+import '../services/api_error.dart';
 
 class CallHistoryScreen extends StatefulWidget {
   const CallHistoryScreen({super.key});
@@ -64,6 +65,15 @@ class _CallHistoryScreenState extends State<CallHistoryScreen> {
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(child: CircularProgressIndicator());
+                }
+                if (snapshot.hasError) {
+                  return Center(
+                    child: Text(
+                      firestoreErrorMessage(
+                          snapshot.error, 'Call logs could not be loaded.'),
+                      style: const TextStyle(color: AppTheme.textMuted),
+                    ),
+                  );
                 }
 
                 if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {

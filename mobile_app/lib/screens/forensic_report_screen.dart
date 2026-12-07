@@ -6,6 +6,7 @@ import '../services/call_log_service.dart';
 import '../utils/call_report_pdf.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:open_file/open_file.dart';
+import '../services/api_error.dart';
 
 class ForensicReportScreen extends StatelessWidget {
   final String? blockedNumber;
@@ -67,6 +68,15 @@ class ForensicReportScreen extends StatelessWidget {
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
+          }
+          if (snapshot.hasError) {
+            return Center(
+              child: Text(
+                firestoreErrorMessage(
+                    snapshot.error, 'Call logs could not be loaded.'),
+                style: const TextStyle(fontSize: 16, color: Colors.white54),
+              ),
+            );
           }
 
           if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {

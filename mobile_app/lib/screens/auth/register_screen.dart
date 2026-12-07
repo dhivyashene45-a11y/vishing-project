@@ -5,6 +5,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 
 import '../../services/otp_service.dart';
 import 'email_otp_screen.dart';
+import '../../services/api_error.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -73,7 +74,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
             : (e.message ?? 'Registration failed.'));
       }
     } catch (e) {
-      setState(() => _errorMessage = 'Registration failed: ${e.toString()}');
+      setState(() => _errorMessage =
+          firestoreErrorMessage(e, 'Registration failed: ${e.toString()}'));
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }

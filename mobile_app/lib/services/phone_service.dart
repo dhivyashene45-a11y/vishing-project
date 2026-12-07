@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
+import 'api_error.dart';
 
 /// The user's own phone number for in-app calls.
 class PhoneService {
@@ -21,11 +22,7 @@ class PhoneService {
       _ => http.post(uri, headers: headers, body: jsonEncode(body ?? {})),
     }
         .timeout(const Duration(seconds: 15));
-    final data = jsonDecode(response.body) as Map<String, dynamic>;
-    if (response.statusCode != 200) {
-      throw Exception(data['detail'] is String ? data['detail'] : 'Server error');
-    }
-    return data;
+    return checkedJson(response, 'Server error');
   }
 
   /// {'number': '+60...' or null, 'verified': bool}

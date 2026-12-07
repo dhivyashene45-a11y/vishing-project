@@ -63,6 +63,16 @@ class WebSocketService {
         },
         onDone: () {
           _isConnected = false;
+          // 1013 = try again later (the server's database quota is used up): say so, do not retry
+          if (!_closedByUser && _channel?.closeCode == 1013) {
+            if (!_messageController.isClosed) {
+              _messageController.add({
+                'type': 'error',
+                'message': _channel?.closeReason ?? 'Server busy, try again later',
+              });
+            }
+            return;
+          }
           if (!_closedByUser) {
             debugPrint('[VS] detect socket closed by the server or network: '
                 'code=${_channel?.closeCode} reason=${_channel?.closeReason}; '

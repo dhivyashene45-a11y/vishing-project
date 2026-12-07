@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
 import 'voip/voip_api.dart';
+import 'api_error.dart';
 
 /// Sharing status shown in Settings.
 class SharingStatus {
@@ -72,13 +73,5 @@ class GrantService {
     return SharingStatus.fromJson(_check(r));
   }
 
-  static Map<String, dynamic> _check(http.Response r) {
-    final data = jsonDecode(r.body) as Map<String, dynamic>;
-    if (r.statusCode != 200) {
-      throw Exception(data['detail'] is String
-          ? data['detail']
-          : 'Server error ${r.statusCode}');
-    }
-    return data;
-  }
+  static Map<String, dynamic> _check(http.Response r) => checkedJson(r);
 }
