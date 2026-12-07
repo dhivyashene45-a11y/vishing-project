@@ -13,6 +13,14 @@ from fastapi.responses import JSONResponse
 from google.api_core.exceptions import ResourceExhausted
 from pydantic import BaseModel
 
+# Output redirected to a file or pipe uses the Windows code page (cp1252), which has no emoji: a status
+# print below would raise UnicodeEncodeError and stop the server before it starts. Never fail on that.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("vishing-api")
 

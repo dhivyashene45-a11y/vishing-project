@@ -120,29 +120,33 @@ On dev, all three baselines reach a window AUC of 0.97–0.98. On test they fall
 - The WebSocket test used the real FastAPI app (`main.py`, VoIP channel with the v4 model and the live profile). Only the Firebase sign-in check and the "are you in this call" Firestore check were replaced.
 - Eight Agora test calls (4 real, 4 AI) were streamed in real time, as the phone does it: one 2 s int16 chunk every 2 s.
 
-**The PC's speed changed between the runs.** Run 1 (2026-12-07) measured per-window inference at p50 199 ms. A later run (2026-12-08), with Spotify, Chrome and VS Code open, measured 351–421 ms for the same code. The numbers below are from run 1. For final thesis numbers, run `chapter4_latency.py` again with other programs closed.
+**Final run: 2026-12-08, on the committed code (no window reuse).**
+- Other heavy programs were closed (CPU load 22 % before the run; VS Code and Grammarly open), and the backend was not running.
+- Per-window inference was timed twice, before and after the calls, to show any drift.
+- An earlier run on 2026-12-07, on a similarly quiet PC, gave the same picture: inference p50 199 ms, round trip p50 397 ms.
+- Runs with Spotify and Chrome busy were about twice as slow (inference p50 351–421 ms). Load on the PC matters more than run-to-run noise.
 
 ### Per-window inference (normalise + ONNX run, one 4 s window)
 
-| Measure | Value |
-|---|---|
-| Windows timed | 200 Agora test windows (after 5 warm-up runs) |
-| **p50** | **199 ms** |
-| **p95** | **228 ms** |
-| Mean / max | 202 / 307 ms |
-| Model load (once per server start) | 0.8 s |
-| First inference after load | 218 ms |
+| Measure | Before the calls | After the calls |
+|---|---|---|
+| Windows timed | 200 Agora test windows (after 5 warm-up runs) | 200 |
+| **p50** | **187 ms** | **213 ms** |
+| **p95** | **212 ms** | **242 ms** |
+| Mean / max | 189 / 241 ms | 215 / 297 ms |
+| Model load (once per server start) | 0.7 s | |
+| First inference after load | 197 ms | |
 
-**Real-time factor:** about 0.05 (0.2 s of compute for 4 s of audio).
+**Real-time factor:** about 0.05 (0.19–0.21 s of compute for 4 s of audio).
 
 ### WebSocket round trip (2 s chunk sent → JSON reply received)
 
-| Reply | n | p50 | p95 | max |
-|---|---|---|---|---|
-| **update** (model ran) | **148** | **397 ms** | **456 ms** | **544 ms** |
-| buffering / silence / poor (no model run) | 10 | 8 ms | 11 ms | 13 ms |
+| Reply | n | p50 | p95 | max | Model runs per update |
+|---|---|---|---|---|---|
+| **update** (model ran) | **148** | **399 ms** | **486 ms** | **518 ms** | 1.90 |
+| buffering / silence / poor (no model run) | 10 | 8 ms | 10 ms | 10 ms | 0 |
 
-The round trip is about twice one inference. Each update scores the 6 s buffer as two 4 s windows (2 s hop), so it runs ONNX twice.
+The round trip is about twice one inference. Each update scores the 6 s buffer as two 4 s windows (2 s hop), so it runs ONNX twice. The first scored update of a call has only 4 s of audio and one window, hence 1.90 runs per update rather than 2.
 
 **Window reuse was tested and removed.**
 - **What was tested:** reusing the previous update's score for the overlapping window.
@@ -158,6 +162,12 @@ The round trip is about twice one inference. Each update scores the 6 s buffer a
 | 4 AI (ASVspoof A08, A10) | 20 s each | 20.4–20.5 s | 4 × AI likely |
 
 The median is 20.4 s. The live rule needs 20 s of good speech, so almost all of this time is waiting for audio. Processing adds about 0.4 s, which is the round trip of the last chunk.
+
+**A start-up bug found by this measurement.** The first attempt of the final run failed with "server on port 8765 did not start".
+- **Cause:** `main.py` prints status lines with emoji. When its output goes to a file or pipe, Windows Python encodes the output as cp1252, which cannot encode them. The first `print` raised `UnicodeEncodeError` and stopped the server during import.
+- **Who it affects:** the same would happen to the real backend whenever its output is redirected to a log file.
+- **Fix:** `main.py` now replaces characters the output encoding cannot show, instead of failing.
+- **Script change:** `chapter4_latency.py` now waits up to 300 s and stops as soon as the server process exits. If startup fails, it prints the server's own output.
 
 **Limitation:** the 8 calls are all ASVspoof clips, chosen as the first test calls of at least 30 s. The per-call lists are in `data/chapter4/latency.md` and `latency_raw.csv` (overwritten by each new run).
 
@@ -225,4 +235,5 @@ First run (2026-12-07), before the fixes: pytest 112/112, rules 336/336, dashboa
 3. **Window reuse: tested and removed on 2026-12-08.** It saved only about 7 % of the round trip, because the 35 dB trim shifts the windows. Reused scores are not exactly reproducible from the saved audio, so it was removed; see section 2.
 4. **The `cached_windows` JSON bug** found while testing reuse went away with reuse.
 5. **The dashboard e2e is not in the pytest suite.** It needs PHP, so it is a separate script, `backend/tests/e2e/dashboard_e2e.sh`.
-6. **Latency numbers depend on the PC's load** (199 vs 351–421 ms per window). Re-run with other programs closed for the final thesis numbers.
+6. **Latency numbers depend on the PC's load** (187–213 ms per window on a quiet PC vs 351–421 ms with other programs busy). The numbers in section 2 are from the quiet final run.
+7. **Backend start-up crash with redirected output: fixed on 2026-12-08** (emoji in `main.py` status prints; see section 2).

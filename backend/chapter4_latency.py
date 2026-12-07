@@ -18,6 +18,7 @@ import argparse
 import asyncio
 import csv
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -110,15 +111,28 @@ async def stream(call, idx, port, setup):
     return res, first_verdict
 
 
-def wait_for(port):
+STARTUP_SECONDS = 300          # loading both ONNX models can take a while on a busy PC
+
+
+def wait_for(port, proc, log_path):
+    """Waits until the test server answers. If it exits or never answers, shows its own output and stops."""
     import urllib.request
-    for _ in range(240):
+    deadline = time.time() + STARTUP_SECONDS
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            break                                     # the server process ended: no point in waiting
         try:
             urllib.request.urlopen(f"http://127.0.0.1:{port}/docs", timeout=1)
             return
         except Exception:
             time.sleep(0.5)
-    raise SystemExit(f"server on port {port} did not start")
+    why = (f"exited with code {proc.returncode}" if proc.poll() is not None
+           else f"did not answer within {STARTUP_SECONDS} s")
+    out = Path(log_path).read_text(encoding="utf-8", errors="replace").splitlines()
+    print(f"\nTest server on port {port} {why}. Its output (last 60 lines of {log_path}):\n" + "-" * 70)
+    print("\n".join(out[-60:]) or "(no output)")
+    print("-" * 70)
+    raise SystemExit(f"server on port {port} did not start ({why})")
 
 
 def main():
@@ -136,12 +150,15 @@ def main():
 
     servers = []
     try:
+        logs = {}
         for setup, port in PORTS.items():
-            log = open(OUT / f"latency_server_{port}.log", "w", encoding="utf-8")
-            cmd = [sys.executable, __file__, "--serve", str(port)]
-            servers.append(subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT))
-        for port in PORTS.values():
-            wait_for(port)
+            logs[port] = OUT / f"latency_server_{port}.log"
+            log = open(logs[port], "w", encoding="utf-8")
+            cmd = [sys.executable, "-u", __file__, "--serve", str(port)]
+            env = {**os.environ, "PYTHONIOENCODING": "utf-8"}      # the log file is UTF-8
+            servers.append(subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=env))
+        for proc, port in zip(servers, PORTS.values()):
+            wait_for(port, proc, logs[port])
         calls = pick_calls(a.calls)
         raw, firsts = [], []
         for i, c in enumerate(calls):
