@@ -20,7 +20,7 @@ NOW = {"__now__": True}
 PEOPLE = {
     "owner (alice)": ("alice", "alice@x.org", True),
     "other user (bob)": ("bob", "bob@x.org", True),
-    "investigator": ("inv", "investigator@vishingforensics.org", True),
+    "investigator": ("inv", "vishingshield.forensics@gmail.com", True),
     "not signed in": None,
     "unverified copy of alice": ("mallory", "alice@x.org", False),
 }
@@ -93,7 +93,7 @@ def log(uid, email, **more):
 
 def grant(email, granted, **more):
     return {"granted": granted, "userEmail": email,
-            "investigatorEmail": "investigator@vishingforensics.org", "updatedAt": NOW, **more}
+            "investigatorEmail": "vishingshield.forensics@gmail.com", "updatedAt": NOW, **more}
 
 
 A, B, I, N, M = PEOPLE

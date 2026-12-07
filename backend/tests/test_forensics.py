@@ -17,7 +17,7 @@ from app.services import forensics as fx
 from fake_firestore import FakeDb
 
 client = TestClient(main.app)
-USERS = {"alice": "alice@x.org", "bob": "bob@x.org", "inv": "investigator@vishingforensics.org"}
+USERS = {"alice": "alice@x.org", "bob": "bob@x.org", "inv": "vishingshield.forensics@gmail.com"}
 T0 = datetime(2026, 12, 7, 6, 0, tzinfo=timezone.utc)
 VOIP_LOG = {
     "ownerUid": "alice", "userEmail": "alice@x.org", "channel": "voip", "status": "High", "isSpoofed": True,
@@ -80,6 +80,21 @@ def test_sharing_again_after_a_rejection_is_a_new_request(world):
     client.post("/api/v1/sharing", json={"granted": True}, headers=alice)          # shares again
     assert client.get("/api/v1/sharing", headers=alice).json()["decision"] == "pending"
     assert client.get("/api/v1/investigator/requests", headers=INV).json()[0]["status"] == "pending"
+
+
+def test_sharing_with_an_old_investigator_address(world):
+    """INVESTIGATOR_EMAIL changed: old grants stay as consented, are flagged, and only the user re-points them."""
+    alice = {"Authorization": "Bearer good:alice"}
+    world.store["access_grants"]["alice"] = {"granted": True, "investigatorEmail": "old@lab.org",
+                                             "userEmail": "alice@x.org", "scope": fx.CONSENT_SCOPE}
+    st = client.get("/api/v1/sharing", headers=alice).json()
+    assert st["outdated"] is True and st["investigatorEmail"] == "old@lab.org"
+    assert st["currentInvestigatorEmail"] == USERS["inv"] and st["decision"] == "none"
+    assert client.get("/api/v1/investigator/requests", headers=INV).json() == []    # new address sees nothing
+    client.post("/api/v1/sharing", json={"granted": False}, headers=alice)
+    st = client.post("/api/v1/sharing", json={"granted": True}, headers=alice).json()
+    assert st["outdated"] is False and st["investigatorEmail"] == USERS["inv"] and st["decision"] == "pending"
+    assert [r["doc_id"] for r in client.get("/api/v1/investigator/requests", headers=INV).json()] == ["alice"]
 
 
 # ---------------------------------------------------------------- cases, evidence, custody

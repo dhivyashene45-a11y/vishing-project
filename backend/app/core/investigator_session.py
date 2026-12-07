@@ -43,7 +43,7 @@ _lock = threading.Lock()
 
 def investigator_email() -> str:
     """The investigator mailbox: users share with it, and email login codes go to it."""
-    return os.environ.get("INVESTIGATOR_EMAIL", "investigator@vishingforensics.org").strip().lower()
+    return os.environ.get("INVESTIGATOR_EMAIL", "vishingshield.forensics@gmail.com").strip().lower()
 
 
 def mfa_mode() -> str:

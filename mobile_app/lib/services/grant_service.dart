@@ -13,26 +13,35 @@ class SharingStatus {
   final String decision;
   final List<String> scope;
 
-  const SharingStatus(
-      this.granted, this.investigatorEmail, this.decision, this.scope);
+  /// Shared with an earlier investigator address; the current investigator cannot see it.
+  final bool outdated;
+  final String currentInvestigatorEmail;
+
+  const SharingStatus(this.granted, this.investigatorEmail, this.decision,
+      this.scope, this.outdated, this.currentInvestigatorEmail);
 
   factory SharingStatus.fromJson(Map<String, dynamic> j) => SharingStatus(
         j['granted'] == true,
         '${j['investigatorEmail'] ?? AppConfig.investigatorEmail}',
         '${j['decision'] ?? 'none'}',
         [for (final s in (j['scope'] as List? ?? [])) '$s'],
+        j['outdated'] == true,
+        '${j['currentInvestigatorEmail'] ?? AppConfig.investigatorEmail}',
       );
 
   /// One plain sentence for the user.
   String get text => !granted
       ? 'Off - the investigator cannot see your calls.'
-      : switch (decision) {
-          'accepted' =>
-            'On - $investigatorEmail can see your call logs and results.',
-          'rejected' =>
-            'On - the investigator declined this request. Turn it off and on to ask again.',
-          _ => 'On - waiting for $investigatorEmail to accept.',
-        };
+      : outdated
+          ? 'On, but shared with an old investigator address ($investigatorEmail). '
+              'Turn sharing off and on again to share with $currentInvestigatorEmail.'
+          : switch (decision) {
+              'accepted' =>
+                'On - $investigatorEmail can see your call logs and results.',
+              'rejected' =>
+                'On - the investigator declined this request. Turn it off and on to ask again.',
+              _ => 'On - waiting for $investigatorEmail to accept.',
+            };
 }
 
 /// The user's own choice to share call logs with the investigator (consent).

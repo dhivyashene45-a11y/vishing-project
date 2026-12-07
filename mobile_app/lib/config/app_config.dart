@@ -8,5 +8,5 @@ class AppConfig {
   static const String backendBaseUrl = 'http://10.152.141.216:8000';
 
   /// The investigator that users can choose to share their call logs with.
-  static const String investigatorEmail = 'investigator@vishingforensics.org';
+  static const String investigatorEmail = 'vishingshield.forensics@gmail.com';
 }

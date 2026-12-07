@@ -23,10 +23,15 @@ def _status(db, uid: str) -> dict:
     snap = db.collection("access_grants").document(uid).get()
     grant = (snap.to_dict() or {}) if snap.exists else {}
     granted = grant.get("granted") is True
-    return {"granted": granted, "investigatorEmail": grant.get("investigatorEmail") or investigator_email(),
+    shared_with = (grant.get("investigatorEmail") or "").strip().lower()
+    # Shared with an earlier investigator address (INVESTIGATOR_EMAIL changed): the current
+    # investigator cannot see it. Only the user can re-point it, by sharing again (new consent).
+    outdated = granted and bool(shared_with) and shared_with != investigator_email()
+    return {"granted": granted, "investigatorEmail": shared_with or investigator_email(),
+            "currentInvestigatorEmail": investigator_email(), "outdated": outdated,
             "scope": grant.get("scope") or (fx.CONSENT_SCOPE if granted else []),
             # what the investigator decided about this user's latest request
-            "decision": _decision(db, uid, grant) if granted else "none"}
+            "decision": "none" if not granted or outdated else _decision(db, uid, grant)}
 
 
 @router.get("/sharing")
