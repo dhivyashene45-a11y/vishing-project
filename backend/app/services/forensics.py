@@ -92,16 +92,18 @@ def audit_entries(db, limit: int = 300) -> dict:
 
 
 # ------------------------------------------------------------------ consent
-def record_consent(db, uid: str, email: str, granted: bool, investigator_email: str) -> dict:
-    """The user's own choice. Also writes access_grants/{uid}, which the dashboard filters on."""
+def record_consent(db, uid: str, email: str, granted: bool, investigator_email: str,
+                   source: str = "app settings", tags: dict | None = None) -> dict:
+    """The user's own choice. Also writes access_grants/{uid}, which the dashboard filters on.
+    source: where the choice was made. tags: extra fields on the grant (test_seed for test accounts)."""
     with _lock:
         event = _append(db, "consent_events", uid + "-{seq:05d}", f"consent_{uid}", {
             "uid": uid, "user_email": email, "granted": granted,
             "scope": CONSENT_SCOPE if granted else [], "investigator_email": investigator_email,
-            "source": "app settings"})
+            "source": source})
     db.collection("access_grants").document(uid).set({
         "granted": granted, "userEmail": email, "investigatorEmail": investigator_email,
-        "updatedAt": utc_now(), "scope": CONSENT_SCOPE if granted else []})
+        "updatedAt": utc_now(), "scope": CONSENT_SCOPE if granted else [], **(tags or {})})
     return event
 
 

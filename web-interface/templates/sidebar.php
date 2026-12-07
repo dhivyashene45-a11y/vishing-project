@@ -104,6 +104,20 @@ if (isset($pending_notifications) && is_array($pending_notifications)) {
 
     </nav>
 
+    <!-- Include test data (test accounts from backend/seed_test_data.py) -->
+    <form method="POST" action="test_data.php" class="px-4 py-3 border-t border-slate-800/60">
+        <?= csrfField() ?>
+        <input type="hidden" name="back" value="<?= htmlspecialchars($current_page) ?>">
+        <input type="hidden" name="include_test" value="<?= includeTestData() ? '0' : '1' ?>">
+        <button type="submit" class="w-full flex items-center justify-between text-xs text-slate-400 hover:text-slate-200 transition"
+                title="Test accounts (testuserNN@vs-test.invalid) created for checking the dashboard">
+            <span>Include test data</span>
+            <span class="relative inline-block h-4 w-8 rounded-full transition <?= includeTestData() ? 'bg-indigo-600' : 'bg-slate-700' ?>">
+                <span class="absolute top-0.5 h-3 w-3 rounded-full bg-white transition <?= includeTestData() ? 'left-4' : 'left-0.5' ?>"></span>
+            </span>
+        </button>
+    </form>
+
     <!-- Profile -->
     <div class="p-4 border-t border-slate-800/60 bg-[#090c14]">
         <div class="flex items-center gap-3 p-2 rounded-xl bg-slate-900/80 border border-slate-800">

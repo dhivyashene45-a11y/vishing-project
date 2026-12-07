@@ -82,6 +82,41 @@ def test_sharing_again_after_a_rejection_is_a_new_request(world):
     assert client.get("/api/v1/investigator/requests", headers=INV).json()[0]["status"] == "pending"
 
 
+def test_include_test_data_filter(world):
+    """Test accounts (seed_test_data.py, test_seed) are shown by default and left out with include_test=false."""
+    share_and_accept("alice")
+    actor = {"uid": "seed_test_data", "email": "seed_test_data.py (test account)"}
+    fx.record_consent(world, "bob", "bob@x.org", True, USERS["inv"], source=actor["email"], tags={"test_seed": True})
+    world.store["investigator_decisions"]["bob"] = {"status": "accepted", "decidedBy": actor["email"],
+                                                    "decidedAt": datetime.now(timezone.utc) + timedelta(seconds=1)}
+    world.store["call_logs"]["b1"]["test_seed"] = True
+    case = fx.open_case(world, actor, "bob", "bob@x.org", "b1", world.store["call_logs"]["b1"])
+    world.collection("cases").document(case["case_id"]).update({"test_seed": True})
+    assert fx.consent_history(world, "bob")["events"][0]["source"] == actor["email"]
+    assert world.store["access_grants"]["bob"]["test_seed"] is True
+
+    def ids(path, key="doc_id"):
+        return sorted(x[key] for x in client.get(path, headers=INV).json())
+    assert ids("/api/v1/investigator/requests") == ["alice", "bob"]
+    assert ids("/api/v1/investigator/requests?include_test=false") == ["alice"]
+    assert ids("/api/v1/investigator/calls") == ["a1", "b1"]
+    assert ids("/api/v1/investigator/calls?include_test=false") == ["a1"]
+    rows = {r["doc_id"]: r for r in client.get("/api/v1/investigator/calls", headers=INV).json()}
+    assert rows["b1"]["test_seed"] is True and rows["a1"]["test_seed"] is False
+    assert ids("/api/v1/investigator/cases", "case_id") == [case["case_id"]]
+    assert ids("/api/v1/investigator/cases?include_test=false", "case_id") == []
+    # the seed actor's custody entries; no audit entries written by the seed itself
+    assert {e["by"] for e in fx.custody_entries(world, case["case_id"])["entries"]} == {actor["email"]}
+    assert not any(e["investigator"] == actor["email"] for e in world.store.get("audit_log", {}).values())
+
+
+def test_test_seed_calls_never_reach_evaluation(monkeypatch):
+    from app.services import voip_eval
+    monkeypatch.setattr(voip_eval, "read_label", lambda _cid: pytest.fail("test_seed call was read for evaluation"))
+    voip_eval.save_result("vstest001", {"test_seed": True, "callerUid": "x", "calleeUid": "y"}, "y", None, {}, "High")
+
+
+# ---------------------------------------------------------------- cases, evidence, custody
 def test_sharing_with_an_old_investigator_address(world):
     """INVESTIGATOR_EMAIL changed: old grants stay as consented, are flagged, and only the user re-points them."""
     alice = {"Authorization": "Bearer good:alice"}
@@ -97,7 +132,6 @@ def test_sharing_with_an_old_investigator_address(world):
     assert [r["doc_id"] for r in client.get("/api/v1/investigator/requests", headers=INV).json()] == ["alice"]
 
 
-# ---------------------------------------------------------------- cases, evidence, custody
 def test_case_evidence_verify_and_custody(world):
     share_and_accept()
     detail = client.get("/api/v1/investigator/calls/a1", headers=INV).json()

@@ -57,33 +57,11 @@ def account_email(uid: str) -> str:
 
 
 # ------------------------------------------------------------------ save the result
-class FinishRequest(BaseModel):
-    contactName: str = Field(default="", max_length=80)     # the user's own name for the other person
-
-
-@router.post("/voip/calls/{call_id}/finish")
-def finish_call(call_id: str, body: FinishRequest | None = None, user: dict = Depends(current_user)):
-    """
-    Saves one call log for this user. The scores come from the server's own session, not from
-    the phone. Calling it twice gives the first result.
-    """
-    db = get_db()
-    doc = db.collection("voip_calls").document(call_id).get()
-    call = (doc.to_dict() or {}) if doc.exists else {}
-    uid = user["uid"]
-    if uid not in (call.get("callerUid"), call.get("calleeUid")):
-        raise HTTPException(status_code=403, detail="You are not part of this call.")
-    accepted_at = call.get("acceptedAt")
-    if accepted_at is None:
-        raise HTTPException(status_code=409, detail="This call was not answered.")
-
-    ref = db.collection("call_logs").document(f"voip_{call_id}_{uid}")
-    old = ref.get()
-    if old.exists:
-        return {"logId": ref.id, "status": old.to_dict()["status"]}
-
-    session = session_store.sessions.get(f"{uid}:{call_id}")
-    result = session_store.close(f"{uid}:{call_id}") or {}
+def voip_log_record(db, call_id: str, call: dict, uid: str, user_email: str, result: dict,
+                    ended_at, contact_name: str = "") -> dict:
+    """The call log for one side of an in-app call, from the server's own detection result
+    (StreamingSession.close()). Used by finish_call and by seed_test_data.py, so both write
+    exactly the same fields. The caller adds 'timestamp'."""
     updates = result.get("updates", 0)
     alerted = result.get("ever_alerted", False)
     verdict = result.get("verdict_enabled", True)
@@ -92,9 +70,9 @@ def finish_call(call_id: str, body: FinishRequest | None = None, user: dict = De
     status = ("High" if alerted else "No speech" if not updates else
               "Normal" if call_verdict == "Human likely" else "Uncertain")
     peer = call["calleeUid"] if uid == call["callerUid"] else call["callerUid"]
-    seconds = max(0, int((utc_now() - to_utc(accepted_at)).total_seconds()))
+    accepted_at = call["acceptedAt"]
+    seconds = max(0, int((ended_at - to_utc(accepted_at)).total_seconds()))
     peer_number = phone_numbers.number_of(db, peer)
-    ended_at = utc_now()
     pre_call = None
     if uid == call.get("calleeUid"):
         # the same check the phone showed before answering (number verified, reports by others)
@@ -105,16 +83,16 @@ def finish_call(call_id: str, body: FinishRequest | None = None, user: dict = De
         threshold = float(get_shared_detector().profile("voip")["threshold"])
     except Exception:
         threshold = None
-    ref.set({
+    return {
         "ownerUid": uid,
-        "userEmail": user.get("email") or "",
+        "userEmail": user_email or "",
         "channel": "voip",
         "callId": call_id,
         "peerUid": peer,
         "analysedParty": peer,
         "phone_number": (peer_number or {}).get("number") or "Unknown number",
         "peerNumberVerified": bool((peer_number or {}).get("verified")),
-        "contact_name": (body.contactName if body else "") or "",
+        "contact_name": contact_name or "",
         "contact_type": "In-app call",
         "status": status,
         "isSpoofed": alerted,
@@ -149,8 +127,40 @@ def finish_call(call_id: str, body: FinishRequest | None = None, user: dict = De
         "callRiskScore": result.get("call_risk_score"),
         "alertRule": result.get("alert_rule", ""),
         "network": result.get("network"),
-        "timestamp": firestore.SERVER_TIMESTAMP,
-    })
+    }
+
+
+class FinishRequest(BaseModel):
+    contactName: str = Field(default="", max_length=80)     # the user's own name for the other person
+
+
+@router.post("/voip/calls/{call_id}/finish")
+def finish_call(call_id: str, body: FinishRequest | None = None, user: dict = Depends(current_user)):
+    """
+    Saves one call log for this user. The scores come from the server's own session, not from
+    the phone. Calling it twice gives the first result.
+    """
+    db = get_db()
+    doc = db.collection("voip_calls").document(call_id).get()
+    call = (doc.to_dict() or {}) if doc.exists else {}
+    uid = user["uid"]
+    if uid not in (call.get("callerUid"), call.get("calleeUid")):
+        raise HTTPException(status_code=403, detail="You are not part of this call.")
+    accepted_at = call.get("acceptedAt")
+    if accepted_at is None:
+        raise HTTPException(status_code=409, detail="This call was not answered.")
+
+    ref = db.collection("call_logs").document(f"voip_{call_id}_{uid}")
+    old = ref.get()
+    if old.exists:
+        return {"logId": ref.id, "status": old.to_dict()["status"]}
+
+    session = session_store.sessions.get(f"{uid}:{call_id}")
+    result = session_store.close(f"{uid}:{call_id}") or {}
+    record = voip_log_record(db, call_id, call, uid, user.get("email") or "", result, utc_now(),
+                             (body.contactName if body else "") or "")
+    status = record["status"]
+    ref.set(record | {"timestamp": firestore.SERVER_TIMESTAMP})
     voip_eval.save_result(call_id, call, uid, session, result, status)
     return {"logId": ref.id, "status": status}
 

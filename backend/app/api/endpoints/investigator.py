@@ -177,16 +177,20 @@ def _decision(db, uid: str, grant: dict) -> str:
     return status
 
 
-def _cases(db, investigator: dict) -> list:
+def _cases(db, investigator: dict, include_test: bool = True) -> list:
+    """include_test=False leaves out test accounts (test_seed, made by seed_test_data.py)."""
     cases = []
     for uid, grant in _granted(db, investigator).items():
+        if grant.get("test_seed") is True and not include_test:
+            continue
         email, verified = _account(uid)
         if not email:
             continue
         when = grant.get("updatedAt")
         cases.append({"doc_id": uid, "userEmail": email, "verified": verified, "status": _decision(db, uid, grant),
                       "scope": grant.get("scope") or fx.CONSENT_SCOPE,
-                      "requestedAt": utc_iso(when) if isinstance(when, datetime) else None})
+                      "requestedAt": utc_iso(when) if isinstance(when, datetime) else None,
+                      "test_seed": grant.get("test_seed") is True})
     return cases
 
 
@@ -194,14 +198,14 @@ def _rows(db, case: dict) -> list:
     return [to_row(x) for x in user_call_logs(db, case["doc_id"], case["userEmail"], case["verified"])]
 
 
-def _accepted(db, investigator: dict) -> dict:
-    return {c["doc_id"]: c for c in _cases(db, investigator) if c["status"] == "accepted"}
+def _accepted(db, investigator: dict, include_test: bool = True) -> dict:
+    return {c["doc_id"]: c for c in _cases(db, investigator, include_test) if c["status"] == "accepted"}
 
 
 @router.get("/investigator/requests")
-def list_requests(user: dict = Depends(current_investigator)):
+def list_requests(include_test: bool = True, user: dict = Depends(current_investigator)):
     db = get_db()
-    cases = _cases(db, user)
+    cases = _cases(db, user, include_test)
     for c in cases:
         # No call information, not even counts, before the request is accepted.
         rows = _rows(db, c) if c["status"] == "accepted" else []
@@ -222,10 +226,11 @@ def decide(uid: str, body: Decision, user: dict = Depends(current_investigator))
 
 
 @router.get("/investigator/calls")
-def list_calls(email: Optional[str] = None, user: dict = Depends(current_investigator)):
+def list_calls(email: Optional[str] = None, include_test: bool = True,
+               user: dict = Depends(current_investigator)):
     db = get_db()
     rows = []
-    for c in _accepted(db, user).values():
+    for c in _accepted(db, user, include_test).values():
         if not email or c["userEmail"].lower() == email.lower():
             rows += _rows(db, c)
     fx.audit(db, user, "view call list", target=email or "all users", detail=f"{len(rows)} calls")
@@ -308,11 +313,12 @@ def _case_access(db, user: dict, case_id: str) -> dict:
 
 
 @router.get("/investigator/cases")
-def cases(user: dict = Depends(current_investigator)):
+def cases(include_test: bool = True, user: dict = Depends(current_investigator)):
     db = get_db()
     ok = _accepted(db, user)
-    out = [c | {"consent": c["user_uid"] in ok, "evidence_count": len(fx.case_evidence(db, c["case_id"]))}
-           for c in fx.list_cases(db)]
+    out = [c | {"consent": c["user_uid"] in ok, "evidence_count": len(fx.case_evidence(db, c["case_id"])),
+                "test_seed": c.get("test_seed") is True}
+           for c in fx.list_cases(db) if include_test or c.get("test_seed") is not True]
     fx.audit(db, user, "view case list", detail=f"{len(out)} cases")
     return out
 
@@ -419,7 +425,8 @@ def case_report(case_id: str, user: dict = Depends(current_investigator)):
 
 # --------------------------------------------------------------------------- export, audit, consent
 @router.get("/investigator/export")
-def export(email: Optional[str] = None, case_id: Optional[str] = None, user: dict = Depends(current_investigator)):
+def export(email: Optional[str] = None, case_id: Optional[str] = None, include_test: bool = True,
+           user: dict = Depends(current_investigator)):
     """ZIP: calls.csv, calls.json (and custody.json for a case) + manifest.json with SHA-256 of each file."""
     db = get_db()
     if case_id:
@@ -428,7 +435,7 @@ def export(email: Optional[str] = None, case_id: Optional[str] = None, user: dic
                 for e in fx.case_evidence(db, case_id)]
     else:
         rows = []
-        for c in _accepted(db, user).values():
+        for c in _accepted(db, user, include_test).values():
             if not email or c["userEmail"].lower() == email.lower():
                 rows += _rows(db, c)
     files = {"calls.json": json.dumps(rows, indent=2, default=str).encode()}

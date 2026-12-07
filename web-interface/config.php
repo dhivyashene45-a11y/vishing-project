@@ -97,9 +97,19 @@ function investigatorMfaMode(): string {
 // and nothing is filled in when a value is missing.
 // =========================================================================
 
+/** The "Include test data" switch (sidebar). On by default; off sends include_test=false. */
+function includeTestData(): bool {
+    return ($_SESSION['include_test'] ?? true) !== false;
+}
+
+/** Adds include_test=false to a backend path when test data is switched off. */
+function withTestFilter(string $path): string {
+    return includeTestData() ? $path : $path . (str_contains($path, '?') ? '&' : '?') . 'include_test=false';
+}
+
 /** Calls the backend as the logged-in investigator. Returns null on any error. */
 function backendRequest(string $method, string $path, ?array $body = null): ?array {
-    $ch = curl_init(BACKEND_API_URL . '/api/v1/investigator/' . $path);
+    $ch = curl_init(BACKEND_API_URL . '/api/v1/investigator/' . withTestFilter($path));
     $headers = ['Authorization: Bearer ' . ($_SESSION['investigator_id_token'] ?? '')];
     $options = [
         CURLOPT_CUSTOMREQUEST  => $method,
@@ -133,7 +143,7 @@ function backendRequest(string $method, string $path, ?array $body = null): ?arr
  * Returns false (and sets backend_error) if the backend refused.
  */
 function backendDownload(string $method, string $path): bool {
-    $ch = curl_init(BACKEND_API_URL . '/api/v1/investigator/' . $path);
+    $ch = curl_init(BACKEND_API_URL . '/api/v1/investigator/' . withTestFilter($path));
     $headers = [];
     curl_setopt_array($ch, [
         CURLOPT_CUSTOMREQUEST  => $method,

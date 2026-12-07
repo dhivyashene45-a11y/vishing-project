@@ -113,6 +113,8 @@ def wants_audio(call_id: str, uid: str) -> bool:
 
 
 def save_result(call_id: str, call: dict, uid: str, session, result: dict, status: str) -> None:
+    if call.get("test_seed") is True:
+        return          # test accounts (seed_test_data.py) never enter the evaluation data
     label = read_label(call_id)
     if label is None or label["uid"] != call.get("callerUid"):
         return

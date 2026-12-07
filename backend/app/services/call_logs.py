@@ -51,6 +51,7 @@ def to_row(log: dict) -> dict:
         verdict = "AUTHENTIC"
     return {
         "doc_id": log["doc_id"],
+        "test_seed": log.get("test_seed") is True,
         "case_id": "VF-" + log["doc_id"][:8].upper(),
         "userEmail": log.get("userEmail") or "",
         "phone": log.get("phone_number") or log.get("incomingNumber") or "Unknown",
