@@ -89,8 +89,12 @@ async def ws_detect(websocket: WebSocket, session_id: str, sample_rate: int = 16
         while True:
             msg = await websocket.receive()
             if msg.get("type") == "websocket.disconnect":
-                logger.info("[VS] detect socket closed by the phone session=%s code=%s after %.0f s of audio",
-                            session_id, msg.get("code"), session.total_seconds)
+                code = msg.get("code")
+                how = {1000: "normal close", 1001: "app going away", 1005: "no close code",
+                       1006: "abnormal: connection lost without a close frame"}.get(code, "other")
+                logger.info("[VS] detect socket closed by the phone session=%s code=%s (%s) reason=%s "
+                            "after %.0f s of audio", session_id, code, how, msg.get("reason") or "-",
+                            session.total_seconds)
                 break
             if msg.get("text") is not None:
                 text = msg["text"].strip()

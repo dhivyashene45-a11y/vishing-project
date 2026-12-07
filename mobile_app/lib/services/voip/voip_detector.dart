@@ -156,6 +156,6 @@ class VoipDetector {
     _stopped = true;
     _watchdog?.cancel();
     await _messages?.cancel();
-    _socket?.dispose();
+    await _socket?.dispose(); // close code 1000 before the call's audio engine is released
   }
 }

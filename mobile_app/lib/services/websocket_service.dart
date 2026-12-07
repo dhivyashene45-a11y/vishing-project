@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/io.dart';
+import 'package:web_socket_channel/status.dart' as ws_status;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 /// Real-time streaming to ws://<server>/ws/detect/<sessionId>?sample_rate=16000&dtype=int16
@@ -111,13 +112,29 @@ class WebSocketService {
     }
   }
 
-  void disconnect() {
+  /// Ends the session with a proper close frame: code 1000 (normal closure) and [reason].
+  /// Waits up to [timeout] for the server's reply, so the close is sent before the call's
+  /// audio engine is released. Without a close frame the server sees code 1006 (abnormal).
+  Future<void> disconnect(
+      {String reason = 'call ended',
+      Duration timeout = const Duration(seconds: 2)}) async {
     _closedByUser = true;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
-    _channel?.sink.close();
+    final ch = _channel;
     _channel = null;
     _isConnected = false;
+    if (ch == null) return;
+    try {
+      await ch.sink.close(ws_status.normalClosure, reason).timeout(timeout);
+      debugPrint('[VS] detect socket closed by the app: code=${ws_status.normalClosure} '
+          'reason=$reason');
+    } on TimeoutException {
+      debugPrint('[VS] detect socket close sent by the app (code=${ws_status.normalClosure}), '
+          'no reply from the server within ${timeout.inSeconds} s');
+    } catch (e) {
+      debugPrint('[VS] detect socket close failed: $e');
+    }
   }
 
   void _attemptReconnect(String serverHost) {
@@ -132,8 +149,8 @@ class WebSocketService {
     });
   }
 
-  void dispose() {
-    disconnect();
-    _messageController.close();
+  Future<void> dispose({String reason = 'call ended'}) async {
+    await disconnect(reason: reason);
+    await _messageController.close();
   }
 }
