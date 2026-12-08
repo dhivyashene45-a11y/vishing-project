@@ -132,6 +132,27 @@ class MainActivity : FlutterActivity() {
                 }
                 result.success(true)
             }
+            "isScreeningRoleHeld" -> {
+                result.success(
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                        (getSystemService(Context.ROLE_SERVICE) as RoleManager)
+                            .isRoleHeld(RoleManager.ROLE_CALL_SCREENING)
+                )
+            }
+            "listedNumbers" -> {
+                val prefs = getSharedPreferences("VishingCache", Context.MODE_PRIVATE)
+                result.success(mapOf(
+                    "blocked" to (prefs.getStringSet(VishingCallScreeningService.BLOCKED_KEY, emptySet()) ?: emptySet()).toList(),
+                    "reported" to (prefs.getStringSet(VishingCallScreeningService.REPORTED_KEY, emptySet()) ?: emptySet()).toList()
+                ))
+            }
+            "clearListedNumbers" -> {
+                getSharedPreferences("VishingCache", Context.MODE_PRIVATE).edit()
+                    .remove(VishingCallScreeningService.BLOCKED_KEY)
+                    .remove(VishingCallScreeningService.REPORTED_KEY)
+                    .apply()
+                result.success(true)
+            }
             "syncBlockedNumbers" -> {
                 @Suppress("UNCHECKED_CAST")
                 val numbersList = arguments as? List<String> ?: emptyList()
@@ -198,7 +219,8 @@ class MainActivity : FlutterActivity() {
                         "phone_number" to (number ?: "Unknown Number"),
                         "contact_name" to (if (!contactName.isNullOrBlank()) contactName else "Unknown Caller"),
                         "is_saved_contact" to isSaved,
-                        "caller_verification_status" to verificationStatus
+                        "caller_verification_status" to verificationStatus,
+                        "pre_call_risk" to preCallRiskFor(prefs, number)
                     )
                 )
             }
@@ -252,6 +274,26 @@ class MainActivity : FlutterActivity() {
                 }
             }
             else -> result.notImplemented()
+        }
+    }
+
+    /** The screening service's pre-call risk, only if it belongs to this call (same number, recent). */
+    private fun preCallRiskFor(prefs: android.content.SharedPreferences, number: String?): Map<String, Any>? {
+        return try {
+            val json = org.json.JSONObject(prefs.getString(VishingCallScreeningService.RISK_KEY, null) ?: return null)
+            if (System.currentTimeMillis() - json.getLong("at") > 180_000L) return null
+            val saved = json.getString("number")
+            val hiddenBoth = saved == "Unknown" && (number.isNullOrBlank() || number == "Unknown")
+            if (!hiddenBoth && (number == null || !PreCallRisk.sameNumber(saved, number))) return null
+            val reasons = json.getJSONArray("reasons")
+            mapOf(
+                "level" to json.getString("level"),
+                "score" to json.getInt("score"),
+                "reasons" to List(reasons.length()) { reasons.getString(it) },
+                "source" to "phone"
+            )
+        } catch (_: Exception) {
+            null
         }
     }
 

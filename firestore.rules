@@ -35,7 +35,8 @@ service cloud.firestore {
           'isSpoofed', 'contact_type', 'confidenceScore', 'terminationReason',
           'analysesCount', 'micSilentWindows', 'callerIdFlags', 'audioSource',
           'micMaxRms', 'micMeanRms', 'recordingFile', 'autoDropped',
-          'modelVersion', 'timestamp', 'direction']);
+          'modelVersion', 'timestamp', 'direction', 'preCallRisk'])
+        && (!('preCallRisk' in request.resource.data) || request.resource.data.preCallRisk is map);
 
       allow update, delete: if false;
     }

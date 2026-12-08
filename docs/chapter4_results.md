@@ -178,7 +178,8 @@ The median is 20.4 s. The live rule needs 20 s of good speech, so almost all of 
 **Automated suites:**
 Latest run (2026-12-08), after the dashboard cache, the 1000 close code and the switch to `where(filter=...)`:
 - Backend tests (pytest): **114 of 114 passed**. This is 112 earlier tests, the quota-message test and a test that the dashboard's 30 s call-list cache is bypassed by Refresh and emptied at once when a user withdraws consent. The two window-reuse tests were removed together with window reuse.
-- Firestore security-rule checks in the emulator: **336 of 336 passed**.
+- Firestore security-rule checks in the emulator: **338 of 338 passed** (336 earlier plus 2 for the pre-call risk on SIM call logs).
+- Android unit tests (Kotlin JUnit, `gradlew :app:testDebugUnitTest`): **3 of 3 passed** (pre-call risk scorer, section 3b).
 - Dashboard end-to-end, `tests/e2e/dashboard_e2e.sh`: **60 of 60 checks passed** (59 earlier plus the Refresh button). It runs the real FastAPI app on in-memory Firestore, PHP's server and curl, with no real data or mail.
 - Flutter unit tests: **21 of 21 passed**. These are 14 earlier tests, the rewritten smoke test (now 2 tests), 4 tests for the error-message helper and 1 test that ending a call closes the live-check socket with code 1000.
 
@@ -198,6 +199,7 @@ First run (2026-12-07), before the fixes: pytest 112/112, rules 336/336, dashboa
 | TC04 | App account: email verification code | Request code, enter it; wrong 5×; expired | Verified; locked after 5 wrong; expired refused; clear message without mail setup | Auto | **Pass** | `test_otp_flow`, `test_otp_locks_after_five_wrong_tries`, `test_otp_expires`, `test_otp_without_mail_setup` |
 | TC05 | Phone number registration | Enter number in different formats; verify by SMS; reuse on a 2nd account | Stored as E.164; verified number taken from Firebase; one number per account, no duplicates | Auto (backend + app formatter); SMS **Manual** | **Pass** (auto) / Open (SMS) | `test_normalize` (8 cases), `test_verified_number_comes_from_firebase`, `test_one_number_per_account_and_no_duplicates`, `test_unverified_only_when_allowed`; Flutter `phone_format_test` |
 | TC06 | Pre-call risk | Caller verified/unverified × 0/1/3 reports | low / medium / high as specified; reasons listed | Auto; incoming-call screen **Manual** | **Pass** (auto) / Open (screen) | `test_precheck_levels` (5 cases), `test_reports_and_precheck`, `test_caller_id_risk`, `test_lookup_by_number_only` |
+| TC06b | Pre-call risk for normal SIM calls (on the phone, no network) | 16 labelled synthetic caller profiles + 8 official hotlines as unknown callers | Each profile at its expected level; no hotline High | Auto (Kotlin JUnit); real SIM call from an unknown and a hidden number **Manual** | **Pass** (auto, 16/16 + 8/8) / Open (phone) | `PreCallRiskTest` (3 tests), table in section 3b |
 | TC07 | VoIP call set-up | Ask for an Agora token as participant / outsider / signed out | Token only for the two participants; sign-in needed; clear message if Agora is not set up | Auto; real call between 2 phones **Manual** | **Pass** (auto) / Open (call) | `test_token_contents`, `test_token_only_for_participants`, `test_token_needs_sign_in`, `test_token_without_agora_setup` |
 | TC08 | Live verdict over WebSocket | Stream call audio in 2 s chunks | Sign-in and participation checked; silence not scored; updates every 2 s; "Uncertain" until 20 s, then Human/AI likely; survives reconnect | Auto (tests + real-time latency run with the real model) | **Pass** | `test_voip_websocket_needs_sign_in`, `test_voip_websocket_only_for_people_in_the_call`, `test_voip_websocket_scores_and_survives_reconnect`, `test_voip_does_not_score_silence`, `test_call_verdict` (3); latency run: 8/8 calls gave the right verdict at 20 s |
 | TC09 | AI alert | AI call; real call with one AI-like stretch; poor audio | Alert once, after ≥ 20 s good speech and call median ≥ threshold; no alert from one stretch; poor audio not used; no alert on the speaker channel | Auto; on-phone banner/vibration **Manual** | **Pass** (auto) / Open (phone UI) | `test_alert_needs_20_s_of_good_speech_and_the_call_median`, `test_one_ai_like_stretch_does_not_alert`, `test_poor_audio_is_not_evidence`, `test_alerts_only_when_calibrated` (3) |
@@ -226,6 +228,60 @@ First run (2026-12-07), before the fixes: pytest 112/112, rules 336/336, dashboa
 6. **TC10.** After the call, the log appears in the app's history with the verdict, and the PDF call report opens.
 7. **TC11.** The sharing switch in the app's Settings: the status text changes from pending to accepted after the investigator accepts, and turning it off removes access on the dashboard.
 8. **TC18.** The quota itself was only simulated. On the phone, check that a backend 503 message shows up as text. One way: stop Firestore access for a test account, or point the app at the e2e test backend and call `POST /e2e/quota/1`.
+
+### 3b. Module 1 for normal SIM calls: pre-call risk scenario profiles
+
+`VishingCallScreeningService` (Android 10+, the app must be the "caller ID & spam" app) scores each incoming SIM call on the phone while it rings, with no network. The weights are fixed by hand:
+
+| Factor | Points |
+|---|---|
+| Hidden or withheld number | +25 |
+| Foreign number (not +60) | +10 |
+| Unusual length or format for a Malaysian number | +10 |
+| Not in your contacts (a hidden number cannot be matched either) | +15 |
+| A number you blocked or reported (kept on the phone) | +45 |
+
+High is 60 or more, Medium 30-59, Low under 30. A high-priority notification shows the level, score and reasons while the phone rings, with Block and Report buttons. The level and reasons are saved as `preCallRisk` in the call log. The setting "Silence high-risk calls" (off by default) silences a High call and logs it; it never rejects. Only numbers the user blocked are rejected.
+
+The numbers below are synthetic placeholders. The UK +44 7700 900xxx and US +1 202 555 01xx ranges are reserved for fiction; the Malaysian ones (+60 12-000 000x, 03-0000 0003) are format placeholders. None is a real scam number. The hotline numbers are the published customer-care numbers as I know them; they were not re-checked on the banks' websites. Generated by `PreCallRiskTest` (`mobile_app/android/app/build/precall_risk_results.md`):
+
+| ID | Profile | Number | Expected | Got (score) | Result | Reasons |
+|---|---|---|---|---|---|---|
+| S01 | Saved contact, Malaysian mobile | +60 12-000 0001 | low | low (0) | Pass |  |
+| S02 | Unknown Malaysian mobile | 012-000 0002 | low | low (15) | Pass | Not in your contacts. |
+| S03 | Unknown Malaysian landline (KL) | 03-0000 0003 | low | low (15) | Pass | Not in your contacts. |
+| S04 | Unknown foreign mobile (UK) | +44 7700 900123 | low | low (25) | Pass | Foreign number (not a Malaysian +60 number). Not in your contacts. |
+| S05 | Hidden / withheld number | (hidden) | medium | medium (40) | Pass | Hidden or withheld number. A hidden number cannot be matched to your contacts. |
+| S06 | Unknown, too many digits for Malaysia | +60 12-000 0000 0006 | low | low (25) | Pass | Unusual length or format for a Malaysian number. Not in your contacts. |
+| S07 | Unknown, too few digits for Malaysia | 012-0007 | low | low (25) | Pass | Unusual length or format for a Malaysian number. Not in your contacts. |
+| S08 | Unknown Malaysian mobile you reported | +60 12-000 0008 | high | high (60) | Pass | Not in your contacts. You reported this number as a scam. |
+| S09 | Unknown foreign number you reported (US) | +1 202 555 0109 | high | high (70) | Pass | Foreign number (not a Malaysian +60 number). Not in your contacts. You reported this number as a scam. |
+| S10 | Unknown, unusual format, reported | +60 12-000 0000 0010 | high | high (70) | Pass | Unusual length or format for a Malaysian number. Not in your contacts. You reported this number as a scam. |
+| S11 | Number you blocked (rejected) | 012-000 0011 | high | high (60) | Pass | Not in your contacts. You blocked this number. |
+| S12 | Saved contact that you reported | 012-000 0012 | medium | medium (45) | Pass | You reported this number as a scam. |
+| S13 | Contacts not checked, Malaysian mobile | 012-000 0013 | low | low (0) | Pass | Your contacts were not checked (no permission). |
+| S14 | Contacts not checked, foreign number | +44 7700 900014 | low | low (10) | Pass | Foreign number (not a Malaysian +60 number). Your contacts were not checked (no permission). |
+| S15 | Unknown foreign number via 00 prefix | 0044 7700 900015 | low | low (25) | Pass | Foreign number (not a Malaysian +60 number). Not in your contacts. |
+| S16 | Hidden caller ID shown as empty string | (empty) | medium | medium (40) | Pass | Hidden or withheld number. A hidden number cannot be matched to your contacts. |
+
+Scenario profiles: 16 of 16 at the expected level.
+
+| Hotline (as an unknown caller) | Number | Got (score) | Not High | Reasons |
+|---|---|---|---|---|
+| Maybank customer care | 1300886688 | low (15) | Pass | Not in your contacts. |
+| CIMB customer care | +60362047788 | low (15) | Pass | Not in your contacts. |
+| Public Bank customer care | 03-2177 3555 | low (15) | Pass | Not in your contacts. |
+| RHB customer care | 03-9206 8118 | low (15) | Pass | Not in your contacts. |
+| Hong Leong Bank customer care | 03-7626 8899 | low (15) | Pass | Not in your contacts. |
+| Bank Negara Malaysia BNMTELELINK | 1-300-88-5465 | low (15) | Pass | Not in your contacts. |
+| National Scam Response Centre (NSRC) | 997 | low (15) | Pass | Not in your contacts. |
+| Police / ambulance emergency | 999 | low (15) | Pass | Not in your contacts. |
+
+**Limits.**
+- These are scenario checks of the scoring rules, not a measured detection rate. There is no labelled set of real scam numbers, so the detection rate and false-alarm rate on real calls are not known.
+- An unknown Malaysian or foreign number on its own stays Low (15 or 25). Only a number you blocked or reported reaches High, and a hidden number reaches Medium.
+- "Reported" means reported on this phone. Reports from other users (`number_reports`, used for in-app calls) are not downloaded to the phone yet.
+- Android does not start the screening service for callers who are in your contacts, so saved contacts get no alert (they would score Low anyway).
 
 ---
 

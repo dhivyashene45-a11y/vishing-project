@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../config/app_config.dart';
 import '../services/grant_service.dart';
 import '../utils/dev_mode.dart';
@@ -73,7 +74,7 @@ class SettingsScreen extends StatelessWidget {
           ),
           _buildSection(
             title: 'SIM calls',
-            children: const [_OutgoingSwitch()],
+            children: const [_OutgoingSwitch(), _PreCallSettings()],
           ),
           const SizedBox(height: 16),
           _buildSection(
@@ -368,6 +369,116 @@ class _OutgoingSwitchState extends State<_OutgoingSwitch> {
         if (mounted) setState(() => _on = v);
       },
     );
+  }
+}
+
+/// Module 1 for SIM calls: call-screening role, "Silence high-risk calls", blocked/reported numbers.
+class _PreCallSettings extends StatefulWidget {
+  const _PreCallSettings();
+
+  /// Read by VishingCallScreeningService (FlutterSharedPreferences, "flutter." prefix).
+  static const silenceKey = 'silence_high_risk';
+
+  @override
+  State<_PreCallSettings> createState() => _PreCallSettingsState();
+}
+
+class _PreCallSettingsState extends State<_PreCallSettings>
+    with WidgetsBindingObserver {
+  static const _native = MethodChannel('com.example.vishing_shield/role');
+  bool _silence = false;
+  bool? _roleHeld;
+  int _blocked = 0, _reported = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _load(); // back from Android's role dialog
+  }
+
+  Future<void> _load() async {
+    final p = await SharedPreferences.getInstance();
+    bool? held;
+    var blocked = 0, reported = 0;
+    try {
+      held = await _native.invokeMethod<bool>('isScreeningRoleHeld');
+      final lists = await _native.invokeMethod<Map>('listedNumbers');
+      blocked = (lists?['blocked'] as List?)?.length ?? 0;
+      reported = (lists?['reported'] as List?)?.length ?? 0;
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _silence = p.getBool(_PreCallSettings.silenceKey) ?? false;
+      _roleHeld = held;
+      _blocked = blocked;
+      _reported = reported;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(children: [
+      ListTile(
+        title: const Text('Caller risk alert while ringing',
+            style: TextStyle(color: AppTheme.textPrimary)),
+        subtitle: Text(
+            _roleHeld == true
+                ? 'On: unknown and hidden numbers are checked before you answer'
+                : 'Off: set this app as the caller ID & spam app (Android 10+)',
+            style: AppTheme.bodySmall),
+        trailing: _roleHeld == true
+            ? const Icon(Icons.check_circle, color: AppTheme.success)
+            : TextButton(
+                onPressed: () async {
+                  try {
+                    await _native.invokeMethod('requestRole');
+                  } catch (_) {}
+                },
+                child: const Text('Turn on')),
+      ),
+      SwitchListTile(
+        title: const Text('Silence high-risk calls',
+            style: TextStyle(color: AppTheme.textPrimary)),
+        subtitle: const Text(
+            'The phone does not ring for HIGH risk; the call is not rejected and is logged. '
+            'Only numbers you blocked are rejected.',
+            style: AppTheme.bodySmall),
+        value: _silence,
+        onChanged: (v) async {
+          final p = await SharedPreferences.getInstance();
+          await p.setBool(_PreCallSettings.silenceKey, v);
+          if (mounted) setState(() => _silence = v);
+        },
+      ),
+      ListTile(
+        title: const Text('Blocked and reported numbers',
+            style: TextStyle(color: AppTheme.textPrimary)),
+        subtitle: Text(
+            '$_blocked blocked, $_reported reported (on this phone). '
+            'Use the buttons on the caller risk alert to add numbers.',
+            style: AppTheme.bodySmall),
+        trailing: _blocked + _reported == 0
+            ? null
+            : TextButton(
+                onPressed: () async {
+                  await _native.invokeMethod('clearListedNumbers');
+                  await _load();
+                },
+                child: const Text('Clear')),
+      ),
+    ]);
   }
 }
 

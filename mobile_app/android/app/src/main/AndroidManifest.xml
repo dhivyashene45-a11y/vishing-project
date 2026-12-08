@@ -60,6 +60,9 @@
             </intent-filter>
         </service>
 
+        <!-- Block / Report buttons on the caller-risk notification -->
+        <receiver android:name=".PreCallActionReceiver" android:exported="false" />
+
         <!-- Accessibility service: lets the app keep receiving mic audio during calls (device-dependent) -->
         <service
             android:name=".VishingAccessibilityService"

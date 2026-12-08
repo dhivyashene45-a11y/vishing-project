@@ -12,6 +12,10 @@ import android.os.Build
 import android.provider.ContactsContract
 import android.telecom.Call
 import android.telecom.CallScreeningService
+import android.telecom.TelecomManager
+import android.util.Log
+import org.json.JSONArray
+import org.json.JSONObject
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.google.firebase.Firebase
@@ -22,17 +26,30 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.firestore
 
 class VishingCallScreeningService : CallScreeningService() {
+    companion object {
+        const val TAG = "VS"
+        const val BLOCKED_KEY = "blocked_numbers"
+        const val REPORTED_KEY = "reported_numbers"
+        const val RISK_KEY = "last_precall_risk"
+        const val RISK_CHANNEL = "precall_risk_channel"
+        const val RISK_NOTIFICATION_ID = 998
+    }
 
     override fun onScreenCall(callDetails: Call.Details) {
         try {
             FirebaseApp.initializeApp(this)
         } catch (_: Exception) {}
 
-        val rawIncomingNumber = callDetails.handle?.schemeSpecificPart ?: "Unknown"
+        val handleNumber = callDetails.handle?.schemeSpecificPart
+        val hidden = handleNumber.isNullOrBlank() ||
+            callDetails.handlePresentation != TelecomManager.PRESENTATION_ALLOWED
+        val rawIncomingNumber = if (handleNumber.isNullOrBlank()) "Unknown" else handleNumber
         val prefs = getSharedPreferences("VishingCache", Context.MODE_PRIVATE)
         val responseBuilder = CallResponse.Builder()
 
-        val resolvedContactName = lookupContactNameNative(rawIncomingNumber)
+        val contactsReadable = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) ==
+            PackageManager.PERMISSION_GRANTED
+        val resolvedContactName = if (hidden) null else lookupContactNameNative(rawIncomingNumber)
         val isSavedContact = !resolvedContactName.isNullOrBlank()
         val isOutgoing = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
             callDetails.callDirection == Call.Details.DIRECTION_OUTGOING
@@ -84,15 +101,25 @@ class VishingCallScreeningService : CallScreeningService() {
             return
         }
 
-        // Only block if explicitly added to user's manual blacklist; never assume saved contacts are safe
-        // or international/unknown numbers are automatically spoofed.
-        if (checkBlacklist(rawIncomingNumber, prefs)) {
-            val blockReason = "Blocked by user blacklist rule"
+        // Module 1: pre-call risk, worked out on the phone with no network (Android waits only a few seconds).
+        val listed = if (hidden) PreCallRisk.Listed.NONE else PreCallRisk.listed(
+            rawIncomingNumber,
+            prefs.getStringSet(BLOCKED_KEY, emptySet()) ?: emptySet(),
+            prefs.getStringSet(REPORTED_KEY, emptySet()) ?: emptySet()
+        )
+        val risk = PreCallRisk.score(
+            if (hidden) null else rawIncomingNumber, hidden,
+            if (hidden) false else if (contactsReadable) isSavedContact else null, listed
+        )
+        saveRiskForThisCall(prefs, rawIncomingNumber, risk)
+        Log.i(TAG, "pre-call risk ${risk.level} (${risk.score}) hidden=$hidden listed=$listed reasons=${risk.reasons}")
+
+        // Only numbers the user blocked are rejected. Never reject on the score alone.
+        if (listed == PreCallRisk.Listed.BLOCKED) {
             responseBuilder.setDisallowCall(true)
                 .setRejectCall(true)
                 .setSkipCallLog(false)
                 .setSkipNotification(true)
-
             respondToCall(callDetails, responseBuilder.build())
             showBlockedNotification(rawIncomingNumber)
             logCallToFirestoreDirect(
@@ -100,39 +127,91 @@ class VishingCallScreeningService : CallScreeningService() {
                 contactName = resolvedContactName ?: "Unknown Caller",
                 status = "High",
                 confidence = 0.0,
-                reason = blockReason
+                reason = "Blocked by user blacklist rule",
+                preCallRisk = risk.toMap()
             )
             return
         }
 
-        // Allow incoming call through so Module 2 ML voice + number/mask analysis evaluates it
+        // "Silence high-risk calls" (Settings, default off): the phone does not ring, the call is
+        // not rejected and still shows as a missed call.
+        val silence = risk.level == "high" && silenceHighRisk() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
         responseBuilder.setDisallowCall(false)
             .setRejectCall(false)
             .setSkipCallLog(false)
             .setSkipNotification(false)
-
+        if (silence) responseBuilder.setSilenceCall(true)
         respondToCall(callDetails, responseBuilder.build())
+
+        showRiskNotification(if (hidden) null else rawIncomingNumber, risk, silence)
+        if (silence) {
+            logCallToFirestoreDirect(
+                phoneNumber = rawIncomingNumber,
+                contactName = resolvedContactName ?: "Unknown Caller",
+                status = "Not analysed",
+                confidence = 0.0,
+                reason = "Silenced: high pre-call risk.",
+                preCallRisk = risk.toMap()
+            )
+        }
     }
 
-    private fun checkBlacklist(phoneNumber: String, prefs: android.content.SharedPreferences): Boolean {
-        val blockedSet = prefs.getStringSet("blocked_numbers", emptySet()) ?: emptySet()
-        if (blockedSet.isEmpty()) return false
+    /** Flutter's shared_preferences file: the Settings switch "Silence high-risk calls". */
+    private fun silenceHighRisk(): Boolean =
+        getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+            .getBoolean("flutter.silence_high_risk", false)
 
-        val normalizedIncoming = phoneNumber.replace(Regex("[^0-9]"), "")
-        if (normalizedIncoming.length < 7) return false
+    /** For the call log written after the call (MainActivity.getLatestCallMetadata). */
+    private fun saveRiskForThisCall(prefs: android.content.SharedPreferences, number: String, risk: PreCallRisk.Result) {
+        val json = JSONObject()
+            .put("number", number)
+            .put("level", risk.level)
+            .put("score", risk.score)
+            .put("reasons", JSONArray(risk.reasons))
+            .put("at", System.currentTimeMillis())
+        prefs.edit().putString(RISK_KEY, json.toString()).apply()
+    }
 
-        for (blocked in blockedSet) {
-            val normalizedBlocked = blocked.replace(Regex("[^0-9]"), "")
-            if (normalizedBlocked.length < 7) continue
-
-            if (normalizedIncoming == normalizedBlocked ||
-                normalizedIncoming.endsWith(normalizedBlocked) ||
-                normalizedBlocked.endsWith(normalizedIncoming)
-            ) {
-                return true
-            }
+    private fun showRiskNotification(number: String?, risk: PreCallRisk.Result, silenced: Boolean) {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel(RISK_CHANNEL, "Caller risk while ringing", NotificationManager.IMPORTANCE_HIGH)
+            )
         }
-        return false
+        val title = "Caller risk: ${risk.level.uppercase()} (${risk.score}/100)" + if (silenced) " - silenced" else ""
+        val text = (number ?: "Hidden number") + ": " +
+            (risk.reasons.joinToString(" ").ifEmpty { "No warning signs." })
+        val builder = NotificationCompat.Builder(this, RISK_CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setColor(android.graphics.Color.parseColor(
+                when (risk.level) { "high" -> "#EF4444"; "medium" -> "#F59E0B"; else -> "#22C55E" }))
+            .setTimeoutAfter(90_000)
+            .setAutoCancel(true)
+        if (number != null) {
+            builder.addAction(0, "Block number", actionIntent(PreCallActionReceiver.BLOCK, number))
+            builder.addAction(0, "Report as scam", actionIntent(PreCallActionReceiver.REPORT, number))
+        }
+        try {
+            manager.notify(RISK_NOTIFICATION_ID, builder.build())
+        } catch (e: SecurityException) {
+            Log.w(TAG, "risk notification not shown: $e")       // notification permission off
+        }
+    }
+
+    private fun actionIntent(action: String, number: String): PendingIntent {
+        val intent = Intent(this, PreCallActionReceiver::class.java)
+            .setAction(action)
+            .putExtra(PreCallActionReceiver.EXTRA_NUMBER, number)
+        return PendingIntent.getBroadcast(
+            this, (action + number).hashCode(), intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     private fun lookupContactNameNative(phoneNumber: String): String? {
@@ -208,7 +287,8 @@ class VishingCallScreeningService : CallScreeningService() {
         contactName: String,
         status: String,
         confidence: Double,
-        reason: String
+        reason: String,
+        preCallRisk: Map<String, Any>? = null
     ) {
         try {
             val db = FirebaseFirestore.getInstance()
@@ -226,6 +306,10 @@ class VishingCallScreeningService : CallScreeningService() {
                 "terminationReason" to reason,
                 "timestamp" to FieldValue.serverTimestamp()
             )
+            if (preCallRisk != null) {
+                logData["preCallRisk"] = preCallRisk
+                logData["direction"] = "incoming"
+            }
             db.collection("call_logs").add(logData)
         } catch (_: Exception) {}
     }

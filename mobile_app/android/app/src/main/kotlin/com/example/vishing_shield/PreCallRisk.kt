@@ -1,0 +1,122 @@
+package com.example.vishing_shield
+
+/**
+ * Module 1 for normal SIM calls: risk of the caller's number, worked out on the phone while it
+ * rings (no network). Plain Kotlin, so it is unit-tested without a phone.
+ *
+ * Points (fixed weights, chosen by hand):
+ *   hidden number                          +25
+ *   foreign number (not +60)               +10
+ *   unusual Malaysian length or format     +10
+ *   not in your contacts                   +15  (a hidden number cannot be matched either)
+ *   number you blocked or reported         +45
+ * High >= 60, Medium 30-59, Low < 30.
+ */
+object PreCallRisk {
+    const val HIDDEN = 25
+    const val FOREIGN = 10
+    const val UNUSUAL = 10
+    const val NOT_IN_CONTACTS = 15
+    const val LISTED = 45
+    const val HIGH = 60
+    const val MEDIUM = 30
+
+    enum class Listed { NONE, BLOCKED, REPORTED }
+
+    data class Result(val score: Int, val level: String, val reasons: List<String>) {
+        fun toMap(): Map<String, Any> =
+            mapOf("level" to level, "score" to score, "reasons" to reasons, "source" to "phone")
+    }
+
+    /**
+     * number: the caller ID as Android gives it, or null/blank when hidden.
+     * inContacts: true/false, or null when the contacts could not be checked (no permission).
+     */
+    fun score(number: String?, hidden: Boolean, inContacts: Boolean?, listed: Listed): Result {
+        var points = 0
+        val reasons = mutableListOf<String>()
+        fun add(p: Int, reason: String) {
+            points += p
+            reasons.add(reason)
+        }
+
+        val clean = clean(number)
+        if (hidden || clean.isEmpty()) {
+            add(HIDDEN, "Hidden or withheld number.")
+            add(NOT_IN_CONTACTS, "A hidden number cannot be matched to your contacts.")
+        } else {
+            val national = malaysianNational(clean)
+            if (national == null) {
+                add(FOREIGN, "Foreign number (not a Malaysian +60 number).")
+            } else if (!validMalaysian(clean, national)) {
+                add(UNUSUAL, "Unusual length or format for a Malaysian number.")
+            }
+            when (inContacts) {
+                false -> add(NOT_IN_CONTACTS, "Not in your contacts.")
+                null -> reasons.add("Your contacts were not checked (no permission).")
+                true -> {}
+            }
+            when (listed) {
+                Listed.BLOCKED -> add(LISTED, "You blocked this number.")
+                Listed.REPORTED -> add(LISTED, "You reported this number as a scam.")
+                Listed.NONE -> {}
+            }
+        }
+        val score = points.coerceAtMost(100)
+        val level = if (score >= HIGH) "high" else if (score >= MEDIUM) "medium" else "low"
+        return Result(score, level, reasons)
+    }
+
+    /** Digits only, with a leading + kept. */
+    fun clean(number: String?): String {
+        val n = (number ?: "").trim()
+        val digits = n.filter { it.isDigit() }
+        return if (n.startsWith("+") && digits.isNotEmpty()) "+$digits" else digits
+    }
+
+    /** The Malaysian national number (without 0 or +60), or null for a foreign number. */
+    fun malaysianNational(clean: String): String? = when {
+        clean.startsWith("+60") -> clean.substring(3)
+        clean.startsWith("+") -> null
+        clean.startsWith("0060") -> clean.substring(4)
+        clean.startsWith("00") -> null
+        clean.startsWith("0") -> clean.substring(1)
+        clean.startsWith("60") && clean.length in 11..12 -> clean.substring(2)
+        else -> clean                       // no prefix: short codes, 1-300/1-800 numbers
+    }
+
+    private val MOBILE_OR_TOLL_FREE = Regex("^1\\d{8,9}$")    // 01x-xxx xxxx(x), 1-300/1-800/1-700
+    private val FIXED_LINE = Regex("^[3-9]\\d{7,8}$")          // 03-xxxx xxxx, 04-xxx xxxx, 082-xxx xxx
+    private val TOLL_FREE_NO_PREFIX = Regex("^1[378]00\\d{6}$")
+    private val SHORT_CODE = Regex("^\\d{3,6}$")              // 999, 997, operator and bank short codes
+
+    fun validMalaysian(clean: String, national: String): Boolean {
+        val hasPrefix = clean.startsWith("+") || clean.startsWith("0") || clean.startsWith("60")
+        if (!hasPrefix) {
+            return SHORT_CODE.matches(clean) || TOLL_FREE_NO_PREFIX.matches(clean)
+        }
+        return MOBILE_OR_TOLL_FREE.matches(national) || FIXED_LINE.matches(national)
+    }
+
+    /** Same number written in different ways ("012-345 6789" and "+60123456789"). */
+    fun sameNumber(a: String, b: String): Boolean {
+        val x = key(a)
+        val y = key(b)
+        return x.length >= 3 && x == y
+    }
+
+    private fun key(n: String): String {
+        val c = clean(n)
+        return malaysianNational(c) ?: c.removePrefix("+").removePrefix("00")
+    }
+
+    /** Which list the number is on. Blocked wins over reported. */
+    fun listed(number: String?, blocked: Set<String>, reported: Set<String>): Listed {
+        if (number.isNullOrBlank()) return Listed.NONE
+        return when {
+            blocked.any { sameNumber(it, number) } -> Listed.BLOCKED
+            reported.any { sameNumber(it, number) } -> Listed.REPORTED
+            else -> Listed.NONE
+        }
+    }
+}

@@ -52,6 +52,10 @@ def value(v):
         return {"integerValue": str(v)}
     if isinstance(v, float):
         return {"doubleValue": v}
+    if isinstance(v, dict):
+        return {"mapValue": {"fields": {k: value(x) for k, x in v.items()}}}
+    if isinstance(v, list):
+        return {"arrayValue": {"values": [value(x) for x in v]}}
     return {"stringValue": v}
 
 
@@ -149,6 +153,9 @@ def run():
         micMaxRms=0.1, micMeanRms=0.1, recordingFile="", autoDropped=False, modelVersion="v3")), True)
     check("create uncertain SIM log", A, write(A, "call_logs/c9", log("alice", "alice@x.org", status="Uncertain", direction="incoming")), True)
     check("create not-analysed SIM log", A, write(A, "call_logs/c10", log("alice", "alice@x.org", status="Not analysed", direction="outgoing")), True)
+    check("create SIM log with pre-call risk", A, write(A, "call_logs/c12", log("alice", "alice@x.org", direction="incoming",
+          preCallRisk={"level": "medium", "score": 40, "reasons": ["Hidden or withheld number."], "source": "phone"})), True)
+    check("create SIM log with pre-call risk not a map", A, write(A, "call_logs/c13", log("alice", "alice@x.org", preCallRisk="high")), False)
     check("create log with unknown status", A, write(A, "call_logs/c11", log("alice", "alice@x.org", status="Safe")), False)
     check("create log in alice's name", B, write(B, "call_logs/c3", log("alice", "alice@x.org")), False)
     check("create log: own UID, alice's email", B, write(B, "call_logs/c4", log("bob", "alice@x.org")), False)

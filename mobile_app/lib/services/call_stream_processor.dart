@@ -144,10 +144,16 @@ class CallStreamProcessor {
     int verificationStatus = 0;
     String direction = '';
 
+    _preCallRisk = null;
     try {
       final Map<dynamic, dynamic>? meta =
           await _roleChannel.invokeMethod('getLatestCallMetadata');
       if (meta != null) {
+        // Module 1: the screening service's pre-call risk for this call (SIM calls).
+        final risk = meta['pre_call_risk'];
+        if (risk is Map) {
+          _preCallRisk = Map<String, dynamic>.from(risk);
+        }
         final n = (meta['phone_number'] ?? '').toString();
         final c = (meta['contact_name'] ?? '').toString();
         if (n.isNotEmpty && n != 'Unknown' && n != 'Unknown Number') {
@@ -528,6 +534,9 @@ class CallStreamProcessor {
     }
   }
 
+  /// Pre-call risk of the current SIM call, from VishingCallScreeningService (null if none).
+  static Map<String, dynamic>? _preCallRisk;
+
   static Future<void> _logNotAnalysed(String phoneNumber, String contactName) =>
       _logCallVerdict(
         phoneNumber: phoneNumber,
@@ -592,6 +601,8 @@ class CallStreamProcessor {
         'autoDropped': autoDropped,
         'direction': direction,
         'modelVersion': 'wav2vec2-base-asv-ft-v3',
+        if (direction == 'incoming' && _preCallRisk != null)
+          'preCallRisk': _preCallRisk,
         'timestamp': FieldValue.serverTimestamp(),
       });
     } catch (e) {

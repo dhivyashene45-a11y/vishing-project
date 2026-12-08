@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../models/notification_options.dart';
@@ -41,6 +42,12 @@ class _PermissionRequestScreenState extends State<PermissionRequestScreen> {
       // 1. Request checked Android System permissions
       if (_allowPhone) {
         await Permission.phone.request();
+        // Android 10+: become the call-screening app, so SIM calls get a pre-call risk alert
+        // while they ring. Android shows its own "Set as default caller ID & spam app" dialog.
+        try {
+          await const MethodChannel('com.example.vishing_shield/role')
+              .invokeMethod('requestRole');
+        } catch (_) {}
       }
       if (_allowMic) {
         await Permission.microphone.request();
