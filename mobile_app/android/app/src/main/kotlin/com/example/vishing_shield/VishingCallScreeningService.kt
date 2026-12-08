@@ -32,7 +32,7 @@ class VishingCallScreeningService : CallScreeningService() {
         const val REPORTED_KEY = "reported_numbers"
         const val RISK_KEY = "last_precall_risk"
         const val RISK_CHANNEL = "precall_risk_channel"
-        const val RISK_NOTIFICATION_ID = 998
+        const val RISK_NOTIFICATION_ID = 997    // 998: voice-check alert, 999: blocked call
     }
 
     override fun onScreenCall(callDetails: Call.Details) {
@@ -183,14 +183,13 @@ class VishingCallScreeningService : CallScreeningService() {
         val text = (number ?: "Hidden number") + ": " +
             (risk.reasons.joinToString(" ").ifEmpty { "No warning signs." })
         val builder = NotificationCompat.Builder(this, RISK_CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setSmallIcon(R.drawable.ic_stat_shield)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setColor(android.graphics.Color.parseColor(
-                when (risk.level) { "high" -> "#EF4444"; "medium" -> "#F59E0B"; else -> "#22C55E" }))
+            .setColor(ContextCompat.getColor(this, R.color.vs_purple))
             .setTimeoutAfter(90_000)
             .setAutoCancel(true)
         if (number != null) {
@@ -270,11 +269,11 @@ class VishingCallScreeningService : CallScreeningService() {
         )
 
         val notification = NotificationCompat.Builder(this, channelId)
-            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setSmallIcon(R.drawable.ic_stat_shield)
             .setContentTitle("🚨 BLOCKED CALL ALERT")
             .setContentText("Caller ($phoneNumber) blocked via user blacklist. Tap to view report.")
             .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setColor(android.graphics.Color.parseColor("#EF4444"))
+            .setColor(ContextCompat.getColor(this, R.color.vs_purple))
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
             .build()

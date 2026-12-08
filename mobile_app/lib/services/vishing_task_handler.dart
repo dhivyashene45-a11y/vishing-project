@@ -25,7 +25,7 @@ class VishingTaskHandler extends TaskHandler {
   static Future<void> _initializeNotifications(
       FlutterLocalNotificationsPlugin plugin) async {
     const AndroidInitializationSettings initializationSettingsAndroid =
-        AndroidInitializationSettings('@mipmap/ic_launcher');
+        AndroidInitializationSettings('ic_stat_shield');
     const InitializationSettings initializationSettings =
         InitializationSettings(android: initializationSettingsAndroid);
 
@@ -38,7 +38,7 @@ class VishingTaskHandler extends TaskHandler {
         FlutterLocalNotificationsPlugin();
     await _initializeNotifications(plugin);
     await plugin.show(
-      998, // not 999: that is the pre-call alert
+      998, // 997: pre-call risk alert, 999: blocked call
       title,
       text,
       NotificationDetails(
@@ -47,7 +47,8 @@ class VishingTaskHandler extends TaskHandler {
           warning ? 'Suspicious Call Alerts' : 'Voice check information',
           importance: warning ? Importance.max : Importance.defaultImportance,
           priority: warning ? Priority.high : Priority.defaultPriority,
-          color: warning ? const Color(0xFFEF4444) : const Color(0xFF94A3B8),
+          icon: 'ic_stat_shield',
+          color: const Color(0xFF6200EE), // AppTheme.accent
           styleInformation: BigTextStyleInformation(text),
         ),
       ),

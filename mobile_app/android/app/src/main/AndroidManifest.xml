@@ -83,6 +83,11 @@
             android:foregroundServiceType="phoneCall|microphone|specialUse"
             android:exported="false" />
 
+        <!-- Small white shield for the foreground-service notification (flutter_foreground_task) -->
+        <meta-data
+            android:name="com.example.vishing_shield.NOTIFICATION_ICON"
+            android:resource="@drawable/ic_stat_shield" />
+
         <!-- Flutter Engine Meta-Data -->
         <meta-data
             android:name="flutterEmbedding"

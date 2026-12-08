@@ -210,6 +210,10 @@ class _ShieldTabScreenState extends State<ShieldTabScreen> {
       await FlutterForegroundTask.startService(
         serviceId: 256,
         notificationTitle: 'Vishing Shield Active',
+        notificationIcon: const NotificationIcon(
+          metaDataName: 'com.example.vishing_shield.NOTIFICATION_ICON',
+          backgroundColor: AppTheme.accent,
+        ),
         notificationText: 'Real-time background call protection enabled.',
         callback: startCallback,
       );

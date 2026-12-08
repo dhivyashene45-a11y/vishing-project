@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#0D111C</color>
+    <!-- AppTheme.accent: accent colour of every notification -->
+    <color name="vs_purple">#6200EE</color>
+</resources>
