@@ -59,7 +59,7 @@ include 'templates/header.php';
             <?= backendNotice() ?>
             <!-- Status Notification Alert -->
             <?php if (!empty($notification)): ?>
-                <div class="mb-6 p-4 rounded-xl border text-sm font-medium transition-all <?= $notification_type === 'success' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' : 'bg-amber-500/10 border-amber-500/30 text-amber-400' ?>">
+                <div data-live-keep class="mb-6 p-4 rounded-xl border text-sm font-medium transition-all <?= $notification_type === 'success' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' : 'bg-amber-500/10 border-amber-500/30 text-amber-400' ?>">
                     <?= htmlspecialchars($notification) ?>
                 </div>
             <?php endif; ?>
@@ -157,6 +157,7 @@ include 'templates/header.php';
             </div>
         </main>
     </div>
+    <script src="live.js"></script>
     <script src="alert_toast.js"></script>
 
 <?php include 'templates/footer.php'; ?>

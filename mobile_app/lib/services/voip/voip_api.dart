@@ -70,9 +70,13 @@ class VoipApi {
   static Future<Map<String, dynamic>> token(String callId) =>
       _post('token', {'callId': callId});
 
+  /// [preCallRisk]: the card shown while ringing, so the call log keeps exactly that.
   static Future<Map<String, dynamic>> finish(String callId,
-          {String contactName = ''}) =>
-      _post('calls/$callId/finish', {'contactName': contactName});
+          {String contactName = '', Map<String, dynamic>? preCallRisk}) =>
+      _post('calls/$callId/finish', {
+        'contactName': contactName,
+        if (preCallRisk != null) 'preCallRisk': preCallRisk,
+      });
   // ------------------------------------------------------------- simulated caller, batch mode
   static Future<Map<String, dynamic>> batchStart(
           String callId, String group, int count) =>

@@ -58,7 +58,7 @@ def account_email(uid: str) -> str:
 
 # ------------------------------------------------------------------ save the result
 def voip_log_record(db, call_id: str, call: dict, uid: str, user_email: str, result: dict,
-                    ended_at, contact_name: str = "") -> dict:
+                    ended_at, contact_name: str = "", shown_precheck: dict | None = None) -> dict:
     """The call log for one side of an in-app call, from the server's own detection result
     (StreamingSession.close()). Used by finish_call and by seed_test_data.py, so both write
     exactly the same fields. The caller adds 'timestamp'."""
@@ -74,13 +74,17 @@ def voip_log_record(db, call_id: str, call: dict, uid: str, user_email: str, res
     seconds = max(0, int((ended_at - to_utc(accepted_at)).total_seconds()))
     peer_number = phone_numbers.number_of(db, peer)
     pre_call = None
-    if uid == call.get("calleeUid"):
+    if uid == call.get("calleeUid") and call.get("precheck"):
+        # the check the phone showed before answering, saved on the call by the precheck endpoint
+        pre_call = merge_shown_precheck(dict(call["precheck"]), shown_precheck)
+    elif uid == call.get("calleeUid"):
         # the same check the phone showed before answering (number verified, reports by others)
         owner = phone_numbers.owner_of(db, call.get("callerNumber", ""))
         verified = bool(owner and owner["uid"] == call.get("callerUid") and owner["verified"])
         number = call.get("callerNumber", "")
-        pre_call = phone_numbers.precheck(verified, phone_numbers.report_count(db, number),
-                                          scam_numbers.entry(db, number) is not None)
+        pre_call = merge_shown_precheck(
+            phone_numbers.precheck(verified, phone_numbers.report_count(db, number),
+                                   scam_numbers.entry(db, number) is not None), shown_precheck)
     try:
         threshold = float(get_shared_detector().profile("voip")["threshold"])
     except Exception:
@@ -132,8 +136,28 @@ def voip_log_record(db, call_id: str, call: dict, uid: str, user_email: str, res
     }
 
 
+LEVELS = ["unknown", "low", "medium", "high"]
+
+
+class ShownPrecheck(BaseModel):
+    """The pre-call risk card the phone showed while ringing (server check + the phone's contacts)."""
+    level: str = Field(pattern="^(unknown|low|medium|high)$")
+    reasons: list[str] = Field(default_factory=list, max_length=10)
+
+
 class FinishRequest(BaseModel):
     contactName: str = Field(default="", max_length=80)     # the user's own name for the other person
+    preCallRisk: ShownPrecheck | None = None
+
+
+def merge_shown_precheck(server: dict, shown: dict | None) -> dict:
+    """The call log keeps what the phone showed before Accept. The phone can only add to the
+    server's check (its contacts are not known here): never a lower level, never fewer reasons."""
+    if not shown:
+        return server
+    level = max(server.get("level", "low"), shown.get("level", "low"), key=LEVELS.index)
+    extra = [str(r)[:200] for r in shown.get("reasons", []) if r not in server.get("reasons", [])]
+    return server | {"level": level, "reasons": list(server.get("reasons", [])) + extra}
 
 
 @router.post("/voip/calls/{call_id}/finish")
@@ -160,7 +184,8 @@ def finish_call(call_id: str, body: FinishRequest | None = None, user: dict = De
     session = session_store.sessions.get(f"{uid}:{call_id}")
     result = session_store.close(f"{uid}:{call_id}") or {}
     record = voip_log_record(db, call_id, call, uid, user.get("email") or "", result, utc_now(),
-                             (body.contactName if body else "") or "")
+                             (body.contactName if body else "") or "",
+                             body.preCallRisk.model_dump() if body and body.preCallRisk else None)
     status = record["status"]
     ref.set(record | {"timestamp": firestore.SERVER_TIMESTAMP})
     investigator_cache.clear()          # new call: the dashboard list is out of date

@@ -6,7 +6,8 @@ no real mail. Used by dashboard_e2e.sh.
 
 INVESTIGATOR_MFA=email: the login code is written to <mail file> instead of being emailed.
 POST /e2e/quota/1 makes every Firestore call fail with RESOURCE_EXHAUSTED (as when the daily quota is used up);
-/e2e/quota/0 switches it off. These two routes exist only in this test server.
+/e2e/quota/0 switches it off. POST /e2e/live/<topic> pushes a dashboard event as a Firestore listener
+would. These routes exist only in this test server.
 """
 import os
 import sys
@@ -91,6 +92,16 @@ db.collection = collection
 def quota(on: int):
     QUOTA["on"] = bool(on)
     return {"quota_exhausted": QUOTA["on"]}
+
+
+@main.app.post("/e2e/live/{topic}")
+def live_change(topic: str, delay: float = 1.0):
+    """What a Firestore listener does on a change (the in-memory database has no listeners):
+    pushes one event to every open dashboard after [delay] seconds."""
+    import threading
+    from app.services.live_updates import hub
+    threading.Timer(delay, hub.publish, [{"topic": topic, "collection": "e2e", "changes": {"added": 1}}]).start()
+    return {"scheduled": topic}
 
 
 uvicorn.run(main.app, host="127.0.0.1", port=8011, log_level="warning")

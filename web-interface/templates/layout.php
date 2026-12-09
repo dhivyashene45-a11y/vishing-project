@@ -13,11 +13,11 @@ function pageStart(string $title, string $subtitle = '', string $actions = ''): 
         . ($subtitle !== '' ? '<p class="text-xs text-slate-400 font-mono">' . e($subtitle) . '</p>' : '')
         . '</div><div class="flex gap-2">' . $actions . '</div></header>'
         . backendNotice() . flashNotice()
-        . '<div class="p-6 space-y-5 max-w-7xl">';
+        . '<div class="p-6 space-y-5 max-w-7xl" data-live-content>';
 }
 
 function pageEnd(): void {
-    echo '</div></main></div><script src="alert_toast.js"></script>';
+    echo '</div></main></div><script src="live.js"></script><script src="alert_toast.js"></script>';
     include __DIR__ . '/footer.php';
 }
 
@@ -32,7 +32,7 @@ function flashNotice(): string {
     unset($_SESSION['flash']);
     $cls = $type === 'success' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
                                 : 'bg-amber-500/10 border-amber-500/30 text-amber-400';
-    return '<div class="mx-6 mt-6 p-4 rounded-xl border ' . $cls . '">' . e($text) . '</div>';
+    return '<div data-live-keep class="mx-6 mt-6 p-4 rounded-xl border ' . $cls . '">' . e($text) . '</div>';
 }
 
 function card(string $inner, string $title = '', string $extra = ''): string {

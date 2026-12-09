@@ -44,7 +44,9 @@ class ScamList {
       return [
         for (final x in list)
           if (x is Map && x['number'] is String)
-            FlaggedNumber(x['number'] as String, x['caseId'] as String?)
+            // stored in E.164, the format SIM screening and the in-app check compare in
+            FlaggedNumber(normalizePhone(x['number'] as String) ?? x['number'] as String,
+                x['caseId'] as String?)
       ];
     } catch (_) {
       return const [];
@@ -66,7 +68,7 @@ class ScamList {
   static FlaggedNumber? match(
       List<FlaggedNumber> list, Set<String> allowed, String number) {
     final n = normalizePhone(number);
-    if (n == null || allowed.contains(n)) return null;
+    if (n == null || allowed.any((a) => (normalizePhone(a) ?? a) == n)) return null;
     for (final e in list) {
       if (normalizePhone(e.number) == n) return e;
     }
@@ -84,13 +86,31 @@ class ScamList {
     return p;
   }
 
-  /// Downloads the list if it is older than a day (or [force]). Keeps the old list on errors.
-  static Future<void> syncIfDue({bool force = false}) async {
+  /// When the list was last downloaded, or null if never.
+  static Future<DateTime?> lastSynced() async {
+    final ms = (await _prefs()).getInt(syncedKey);
+    return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+
+  /// Number of numbers stored on this phone.
+  static Future<int> count() async => parse((await _prefs()).getString(listKey)).length;
+
+  static Future<bool>? _running;
+
+  /// Downloads the list if it is older than a day, or always with [force] (app open, app resumed,
+  /// "Sync now"). Keeps the old list on errors. Returns true when the list was downloaded.
+  static Future<bool> syncIfDue({bool force = false, String why = 'timer'}) =>
+      _running ??= _sync(force, why).whenComplete(() => _running = null);
+
+  static Future<bool> _sync(bool force, String why) async {
     try {
       final p = await _prefs();
-      if (!force && !due(p.getInt(syncedKey), DateTime.now())) return;
+      if (!force && !due(p.getInt(syncedKey), DateTime.now())) return false;
       if (Firebase.apps.isEmpty) await Firebase.initializeApp();
-      if (FirebaseAuth.instance.currentUser == null) return;
+      if (FirebaseAuth.instance.currentUser == null) {
+        debugPrint('[VS] investigator blocklist not synced ($why): not signed in');
+        return false;
+      }
       final r = await http.get(
         Uri.parse('${AppConfig.backendBaseUrl}/api/v1/numbers/flagged'),
         headers: {'Authorization': 'Bearer ${await VoipApi.idToken()}'},
@@ -99,15 +119,25 @@ class ScamList {
       final list = parse(jsonEncode(body['numbers'] ?? []));
       await p.setString(listKey, jsonEncode([for (final e in list) e.toJson()]));
       await p.setInt(syncedKey, DateTime.now().millisecondsSinceEpoch);
-      debugPrint('[VS] investigator blocklist synced: ${list.length} numbers');
+      debugPrint('[VS] investigator blocklist synced ($why): ${list.length} numbers '
+          '${[for (final e in list) e.number]}');
+      return true;
     } catch (e) {
-      debugPrint('[VS] investigator blocklist not synced: $e');
+      debugPrint('[VS] investigator blocklist not synced ($why): $e');
+      return false;
     }
   }
 
   static Future<FlaggedNumber?> lookup(String number) async {
     final p = await _prefs();
-    return match(parse(p.getString(listKey)), parseAllowed(p.getString(allowedKey)), number);
+    final list = parse(p.getString(listKey));
+    final hit = match(list, parseAllowed(p.getString(allowedKey)), number);
+    final at = p.getInt(syncedKey);
+    debugPrint('[VS] blocklist check: $number = ${normalizePhone(number)}; '
+        '${list.length} numbers on this phone (synced '
+        '${at == null ? 'never' : DateTime.fromMillisecondsSinceEpoch(at)}); '
+        'on the list: ${hit != null}');
+    return hit;
   }
 
   /// "Allow this number": calls from it ring again on this phone only.

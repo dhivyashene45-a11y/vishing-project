@@ -112,8 +112,11 @@ def precheck(call_id: str, user: dict = Depends(current_user)):
     owner = pn.owner_of(db, call.get("callerNumber", ""))
     verified = bool(owner and owner["uid"] == call.get("callerUid") and owner["verified"])
     number = call.get("callerNumber", "")
-    return {"number": call.get("callerNumber"),
-            **pn.precheck(verified, pn.report_count(db, number), scam_numbers.entry(db, number) is not None)}
+    result = pn.precheck(verified, pn.report_count(db, number), scam_numbers.entry(db, number) is not None)
+    # kept on the call (the phone asks once, while it rings): the call log after Accept shows the
+    # same check, even if the blocklist or the reports change during the call
+    db.collection("voip_calls").document(call_id).update({"precheck": result})
+    return {"number": call.get("callerNumber"), **result}
 
 
 @router.get("/numbers/flagged")

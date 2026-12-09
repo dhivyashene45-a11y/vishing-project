@@ -115,6 +115,34 @@ function withRefresh(string $method, string $path): string {
     return $path . (str_contains($path, '?') ? '&' : '?') . 'fresh=true';
 }
 
+/**
+ * Dashboard speed: one entry per backend call made for this page. The backend's Server-Timing
+ * header splits its time into Firestore and Firebase Auth (backend/app/core/timing.py).
+ */
+function recordTiming(string $method, string $path, $ch, string $serverTiming): void {
+    $parts = [];
+    foreach (explode(',', $serverTiming) as $p) {
+        if (preg_match('/^\s*(\w+);dur=([\d.]+)(?:;desc="(\d+)")?/', $p, $m)) {
+            $parts[$m[1]] = (float)$m[2];
+            if (isset($m[3])) $parts[$m[1] . '_n'] = (int)$m[3];
+        }
+    }
+    $GLOBALS['vs_timing'][] = ['call' => "$method $path",
+        'total_ms' => round(curl_getinfo($ch, CURLINFO_TOTAL_TIME) * 1000, 1)] + $parts;
+}
+
+/** Page time split into PHP, backend, Firestore and Auth; shown small at the bottom of each page. */
+function pageTiming(): array {
+    $calls = $GLOBALS['vs_timing'] ?? [];
+    $sum = fn($k) => round(array_sum(array_column($calls, $k)), 1);
+    $page = round((microtime(true) - $_SERVER['REQUEST_TIME_FLOAT']) * 1000, 1);
+    $curl = $sum('total_ms');
+    return ['page_ms' => $page, 'php_ms' => round($page - $curl, 1), 'backend_calls' => count($calls),
+            'curl_ms' => $curl, 'backend_ms' => $sum('app'), 'firestore_ms' => $sum('firestore'),
+            'firestore_n' => (int)$sum('firestore_n'), 'auth_ms' => $sum('auth'), 'auth_n' => (int)$sum('auth_n'),
+            'calls' => $calls];
+}
+
 /** Calls the backend as the logged-in investigator. Returns null on any error. */
 function backendRequest(string $method, string $path, ?array $body = null): ?array {
     $ch = curl_init(BACKEND_API_URL . '/api/v1/investigator/' . withRefresh($method, withTestFilter($path)));
@@ -129,9 +157,15 @@ function backendRequest(string $method, string $path, ?array $body = null): ?arr
         $options[CURLOPT_POSTFIELDS] = json_encode($body);
     }
     $options[CURLOPT_HTTPHEADER] = $headers;
+    $serverTiming = '';
+    $options[CURLOPT_HEADERFUNCTION] = function ($ch, $line) use (&$serverTiming) {
+        if (stripos($line, 'Server-Timing:') === 0) $serverTiming = trim(substr($line, 14));
+        return strlen($line);
+    };
     curl_setopt_array($ch, $options);
     $response = curl_exec($ch);
     $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    recordTiming($method, $path, $ch, $serverTiming);
     $json = is_string($response) ? json_decode($response, true) : null;
     if ($code !== 200 || !is_array($json)) {
         $detail = is_array($json) && is_string($json['detail'] ?? null) ? $json['detail'] : '';

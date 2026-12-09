@@ -1,4 +1,5 @@
 """Phone numbers: format, one number per account, lookup by number, reports, pre-call risk."""
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -22,6 +23,25 @@ def h(uid):
     ("0060123456789", "+60123456789"), ("+6531234567", "+6531234567"), ("12", None), ("abc", None), ("", None)])
 def test_normalize(raw, want):
     assert pn.normalize(raw) == want
+
+
+def _format_cases():
+    """mobile_app/test/phone_formats.txt: the same table the Dart and Kotlin tests read."""
+    path = Path(__file__).resolve().parents[2] / "mobile_app" / "test" / "phone_formats.txt"
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        raw, want = (x.strip() for x in line.rsplit("|", 1))
+        yield ("" if raw == "<empty>" else raw), (None if want == "-" else want)
+
+
+@pytest.mark.parametrize("raw,want", list(_format_cases()))
+def test_shared_format_table(raw, want):
+    assert pn.normalize(raw) == want
+
+
+def test_no_break_spaces():
+    assert pn.normalize("+60\u00a011\u00a01239\u00a07026") == "+601112397026"
 
 
 @pytest.fixture

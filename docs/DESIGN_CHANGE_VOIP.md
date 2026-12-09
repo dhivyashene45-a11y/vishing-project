@@ -118,6 +118,47 @@ on app open and daily, and keep them locally. A listed number scores HIGH ("Flag
 - The user can tap "Allow this number" (call history or the blocked-call notification). Calls from it then
   ring on that phone only, still with a HIGH warning, and are never silenced.
 
+Fixes after the first phone test (2026-12-10). One phone had synced before the number was blocked and
+the app only synced once a day, so a SIM call rang as LOW and an in-app call was not declined. Now:
+
+- The list syncs every time the app opens or comes back to the front, daily in the background, and on
+  "Sync now" in Settings, which also shows "Last synced" and how many numbers are on the phone. Every sync
+  and every lookup is logged (`[VS] investigator blocklist synced (...)`, `[VS] blocklist check: ...`,
+  and `VS: blocklist: N numbers ...` in the call-screening service).
+- One rule turns every number into E.164 (`+60...`): `normalizePhone` (Dart), `PreCallRisk.toE164`
+  (Kotlin) and `phone_numbers.normalize` (backend). All three are tested on the same table of formats,
+  `mobile_app/test/phone_formats.txt` (`+60 11-1239 7026`, `011-1239 7026`, `601112397026`,
+  `0060...`, brackets, dots, no-break spaces, foreign numbers, invalid input). The sync stores, the SIM
+  screening compares, the in-app decline compares, and the backend looks up `scam_numbers` in E.164.
+- If the server's pre-call check says "flagged" but the phone's copy of the list does not have the number
+  yet, the in-app call is refused anyway (unless the user allowed it) and the list is synced at once.
+- The pre-call risk of an in-app call is worked out once, while it rings, and does not change on Accept.
+  The backend keeps that check on the call (`voip_calls/{id}.precheck`), and the call log saves what the
+  phone showed. The phone can add its contacts reason but can never lower the server's level.
+
+### Real-time dashboard
+
+The backend keeps one Firestore listener (`on_snapshot`) per collection the dashboard shows: `call_logs`,
+`access_grants`, `investigator_decisions`, `phone_index`, `cases`, `scam_numbers`, and the new entries of
+`audit_log` and `custody`. They start when the first dashboard connects and are shared by all dashboards.
+A change clears the backend's dashboard cache and is pushed as a Server-Sent Event
+(`GET /api/v1/investigator/events`, proxied by `web-interface/events.php` so the token stays in the PHP
+session). The event names only the collection and the number of changes, no call data. `live.js` then
+fetches the same page again (with the normal access checks) and swaps the main area and the sidebar in
+place; it waits while the investigator is typing in a form. A green "Live" mark shows the stream is up.
+If the stream drops, the page refreshes itself every 60 s until it is back. While the listeners run,
+the cache may live 5 minutes instead of 30 s, because every change clears it.
+
+### Dashboard speed
+
+Each page now shows its time at the bottom: whole page, PHP, backend, Firestore and Firebase Auth (with
+round trips), from the backend's `Server-Timing` header. The biggest cost was the list of sharing users:
+for each user one Firebase Auth lookup and one decision read, one after another, then two call-log
+queries per accepted user, also one after another; and the same per-user lookups on every access check.
+Now accounts come in one Auth call (`get_users`), decisions in one Firestore call (`get_all`), and the
+call logs of all users are read in parallel. Access checks still read Firestore every time. Measured
+before and after in `docs/dashboard_timing.md`.
+
 ## 4. Firestore changes
 
 | Collection | Written by | Read by | Content |

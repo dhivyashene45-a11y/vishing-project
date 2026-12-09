@@ -47,17 +47,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _initializeProtectionAndSync();
     _incoming = VoipCall.incomingCalls().listen(_onIncoming,
         onError: (e) => debugPrint('[VS] incoming calls: $e'));
-    // Investigator blocklist: on app open, then once a day while the app is open.
-    ScamList.syncIfDue();
+    // Investigator blocklist: always on app open and resume, then once a day while the app is open.
+    ScamList.syncIfDue(force: true, why: 'app open');
     _blocklistTimer = Timer.periodic(
-        const Duration(hours: 1), (_) => ScamList.syncIfDue());
+        const Duration(hours: 1), (_) => ScamList.syncIfDue(why: 'daily'));
   }
 
   Timer? _blocklistTimer;
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) ScamList.syncIfDue();
+    if (state == AppLifecycleState.resumed) {
+      ScamList.syncIfDue(force: true, why: 'app resumed');
+    }
   }
 
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _incoming;

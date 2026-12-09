@@ -15,9 +15,9 @@ class VishingTaskHandler extends TaskHandler {
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
     CallStreamProcessor.initializeListener();
     // Keeps the investigator blocklist fresh (daily) while protection runs, even with the app closed.
-    ScamList.syncIfDue();
+    ScamList.syncIfDue(why: 'protection service start');
     _blocklistTimer = Timer.periodic(
-        const Duration(hours: 1), (_) => ScamList.syncIfDue());
+        const Duration(hours: 1), (_) => ScamList.syncIfDue(why: 'daily'));
   }
 
   Timer? _blocklistTimer;

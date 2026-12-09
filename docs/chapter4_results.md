@@ -177,11 +177,14 @@ The median is 20.4 s. The live rule needs 20 s of good speech, so almost all of 
 
 **Automated suites:**
 Latest run (2026-12-09), after the SIM pre-call risk, removing the SIM voice check and the investigator blocklist:
-- Backend tests (pytest): **120 of 120 passed** (114 earlier plus 6 blocklist tests).
-- Firestore security-rule checks in the emulator: **358 of 358 passed** (336 earlier, 2 for the pre-call risk on SIM call logs, 20 for `scam_numbers`).
-- Dashboard end-to-end, `tests/e2e/dashboard_e2e.sh`: **67 of 67 checks passed** (60 earlier plus 7 for the blocklist). Every backend module now uses the in-memory database in this test.
-- Flutter unit tests: **26 of 26 passed** (21 earlier plus 5 for the blocklist on the phone).
-- Android unit tests (Kotlin JUnit): **3 of 3 passed** (20 scenario profiles and 8 hotlines, section 3b).
+- Backend tests (pytest): **164 of 164 passed**. Since the last run: 28 cases from the shared phone-format table and 1 no-break-space case; 9 blocklist tests (lookup in any format, a caller number stored in another format, the call log keeping the pre-call check shown before Accept, and the phone never lowering the server's level); 6 real-time tests (one listener per collection, events without call data, cache cleared, SSE stream needs an investigator).
+- Firestore security-rule checks in the emulator: **358 of 358 passed** (no rule changes).
+- Dashboard end-to-end, `tests/e2e/dashboard_e2e.sh`: **71 of 71 checks passed** (67 earlier plus 4 for TC22, the real-time dashboard).
+- Flutter unit tests: **29 of 29 passed** (26 earlier plus 3: the shared format table, no-break spaces, and a blocklist match in every format).
+- Android unit tests (Kotlin JUnit): **5 of 5 passed** (3 earlier plus the shared format table and a blocklist match in every format).
+- Dashboard speed before and after: `docs/dashboard_timing.md`.
+
+Before that (2026-12-09, blocklist added): pytest 120/120, rules 358/358, dashboard 67/67, Flutter 26/26, Kotlin 3/3.
 
 Before that (2026-12-08, after the dashboard cache and the 1000 close code): pytest 114/114, rules 336/336, dashboard 60/60, Flutter 21/21.
 
@@ -216,7 +219,8 @@ First run (2026-12-07), before the fixes: pytest 112/112, rules 336/336, dashboa
 | TC18 | Quota error message | Firestore daily quota used up (RESOURCE_EXHAUSTED, simulated in the test backend) | Dashboard and app say the database quota is used up and to try later | Auto (pytest + e2e + Flutter) | **Pass** (was Fail on 2026-12-07) | Backend: Firestore RESOURCE_EXHAUSTED → HTTP 503 `{"detail": "Daily database quota reached, try again later"}`; the live-check socket closes with 1013 and the same text (`test_quota_reached_gives_503_and_a_clear_message`). Dashboard shows "Daily database quota reached, try again later" and works again after the quota resets (e2e TC18, 3 checks; `data/chapter4/e2e/quota_evidence.txt`). App: shows the backend's message for every API call, "Voice check stopped: …" during a call, and the same message when its own Firestore reads hit the quota (Flutter `api_error_test`, 4 tests). |
 | TC19 | Access control (Firestore rules, API) | Read/write each collection as owner, other user, investigator, signed-out, unverified copy | Only allowed combinations succeed | Auto (emulator + pytest) | **Pass** | `rules_run.txt` 336/336; `test_only_investigators` (3), `test_unverified_email_cannot_claim_old_logs`, `test_unverified_account_cannot_share_someone_elses_logs` |
 | TC20 | App start (widget smoke test) | `flutter test` | App builds and shows its login screen | Auto | **Pass** (was Fail on 2026-12-07: outdated test) | `widget_test.dart` rewritten for the current app: it starts on the login screen ("Vishing Shield", Email Address, Password, Login, Sign Up), and Login with empty fields says "Please enter your email and password." without contacting Firebase (2 tests). |
-| TC21 | Investigator blocklist | Block a number from a case page (reason, case, review date); list; app download; unblock; flagged number before an in-app call; phone matching and "Allow this number" | Listed with all fields; phones get number + case ID only (no reason); audit trail and case custody log record block and unblock; listed number HIGH ("Flagged by investigator"); allowed number not matched | Auto (pytest + dashboard e2e + Flutter + Kotlin + rules); phone rejection **Manual** | **Pass** (auto) / Open (phones) | `test_blocklist.py` (6 tests); e2e TC21 (7 checks); Flutter `scam_list_test` (5); `PreCallRiskTest` S17-S20; rules: clients cannot read or write `scam_numbers` (20 checks) |
+| TC21 | Investigator blocklist | Block a number from a case page (reason, case, review date); list; app download; unblock; flagged number before an in-app call; phone matching and "Allow this number" | Listed with all fields; phones get number + case ID only (no reason); audit trail and case custody log record block and unblock; listed number HIGH ("Flagged by investigator"); allowed number not matched | Auto (pytest + dashboard e2e + Flutter + Kotlin + rules); phone rejection **Manual** | **Pass** (auto) / Open (phones) | `test_blocklist.py` (15 tests); e2e TC21 (7 checks); Flutter `scam_list_test` (5) and `phone_format_test` (4); `PreCallRiskTest` S17-S20 and the shared format table; rules: clients cannot read or write `scam_numbers` (20 checks) |
+| TC22 | Real-time dashboard | A Firestore change while a dashboard page is open | The change reaches the page as a Server-Sent Event through events.php; the event has no call data; no login means no stream; the page updates in place; 60 s refresh only while the stream is down | Auto (pytest + dashboard e2e); live page swap **Manual** | **Pass** (auto) / Open (browser) | `test_live.py` (6 tests); e2e TC22 (4 checks) |
 
 ### Must be tested by hand (phones, SMS, Agora, real mail)
 

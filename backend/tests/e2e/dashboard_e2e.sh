@@ -125,6 +125,15 @@ curl -s -b "$J" -o "$OUT/case.zip" "$W/api/export_custody.php?id=$CASE"
 curl -s -b "$J" -o "$OUT/calls.zip" "$W/api/export_logs.php"
 for z in case.zip calls.zip; do check "TC17 $z export is a ZIP" 'head -c2 "$OUT/$z" | grep -q PK'; done
 
+# ---- TC22 real-time dashboard: Server-Sent Events through events.php, page updates in place
+check "TC22 dashboard pages load live.js" 'grep -q "live.js" "$OUT/calls.html" && grep -q "data-live-content" "$OUT/calls.html"'
+R=$(curl -s -o /dev/null -w "%{http_code}" "$W/events.php")
+check "TC22 event stream refused without a login" '[ "$R" = 401 ]'
+curl -s -X POST -o /dev/null "http://127.0.0.1:8011/e2e/live/calls?delay=1.5"
+curl -s -b "$J" -N --max-time 4 -D "$OUT/events.h" "$W/events.php" > "$OUT/events.txt"
+check "TC22 event stream is text/event-stream with a hello" 'grep -qi "content-type: text/event-stream" "$OUT/events.h" && grep -q "^event: hello" "$OUT/events.txt"'
+check "TC22 a change reaches the dashboard, without call data" 'grep -q "^event: change" "$OUT/events.txt" && grep -q "\"topic\": \"calls\"" "$OUT/events.txt" && ! grep -q "+60\|@" "$OUT/events.txt"'
+
 # ---- TC18 Firestore quota used up (RESOURCE_EXHAUSTED)
 curl -s -X POST -o /dev/null "http://127.0.0.1:8011/e2e/quota/1"
 page calls.php quota.html

@@ -74,11 +74,11 @@ include 'templates/header.php';
             </header>
 
             <?= backendNotice() ?>
-            <div class="p-6 space-y-6 max-w-7xl">
+            <div class="p-6 space-y-6 max-w-7xl" data-live-content>
 
                 <!-- NOTIFICATION BANNER -->
                 <?php if ($notification): ?>
-                <div class="p-4 rounded-xl border <?= $notification_type === 'success' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' : 'bg-amber-500/10 border-amber-500/30 text-amber-400'; ?>">
+                <div data-live-keep class="p-4 rounded-xl border <?= $notification_type === 'success' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' : 'bg-amber-500/10 border-amber-500/30 text-amber-400'; ?>">
                     <i class="fa-solid fa-<?= $notification_type === 'success' ? 'check-circle' : 'exclamation-circle'; ?> mr-2"></i>
                     <?= htmlspecialchars($notification) ?>
                 </div>
@@ -383,6 +383,7 @@ include 'templates/header.php';
             </div>
         </main>
     </div>
+    <script src="live.js"></script>
     <script src="alert_toast.js"></script>
     </body>
 

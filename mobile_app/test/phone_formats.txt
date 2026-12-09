@@ -1,0 +1,34 @@
+# Phone number formats -> E.164. One table, read by three tests that must agree:
+#   Dart    mobile_app/test/phone_format_test.dart            normalizePhone()
+#   Kotlin  android/app/src/test/.../PreCallRiskTest.kt         PreCallRisk.toE164()
+#   Python  backend/tests/test_phone.py                         phone_numbers.normalize()
+# Format: raw | expected   ("-" = not a phone number; <empty> = empty string)
+# The +6011 numbers below are made up for the format tests; they are not real scam numbers.
++601112397026 | +601112397026
++60 11-1239 7026 | +601112397026
++60-11-1239-7026 | +601112397026
++60 (11) 1239 7026 | +601112397026
++60.11.1239.7026 | +601112397026
+011-1239 7026 | +601112397026
+0111 239 7026 | +601112397026
+01112397026 | +601112397026
+(011) 1239-7026 | +601112397026
+601112397026 | +601112397026
+60 11 1239 7026 | +601112397026
+0060 11 1239 7026 | +601112397026
+00601112397026 | +601112397026
+012-345 6789 | +60123456789
++60 12 345 6789 | +60123456789
+60123456789 | +60123456789
+0060123456789 | +60123456789
+03-2345 6789 | +60323456789
++6531234567 | +6531234567
++65 3123 4567 | +6531234567
+0065 3123 4567 | +6531234567
++1 (415) 555-0100 | +14155550100
+12 | -
+999 | -
+abc | -
++0123456789 | -
+011-1239 7026 ext 5 | -
+<empty> | -

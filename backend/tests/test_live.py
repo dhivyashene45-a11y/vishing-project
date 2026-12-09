@@ -1,0 +1,135 @@
+"""Real-time dashboard: Firestore listener events, cache clearing, and the SSE stream."""
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+import app.api.endpoints.live as live_ep
+import app.core.firebase as fb
+import main
+from app.services import investigator_cache, live_updates
+
+
+def change(kind):
+    return SimpleNamespace(type=SimpleNamespace(name=kind))
+
+
+class FakeWatch:
+    is_active = True
+
+    def unsubscribe(self):
+        self.is_active = False
+
+
+class FakeQuery:
+    def __init__(self, name, log):
+        self.name, self.log = name, log
+
+    def where(self, filter=None):
+        self.log.append((self.name, "where", filter.field_path, filter.op_string))
+        return self
+
+    def on_snapshot(self, callback):
+        self.log.append((self.name, "listen"))
+        return FakeWatch()
+
+
+class FakeDb:
+    def __init__(self):
+        self.log = []
+
+    def collection(self, name):
+        return FakeQuery(name, self.log)
+
+
+def test_one_listener_per_collection_and_logs_only_new_entries():
+    hub, db = live_updates.Hub(), FakeDb()
+    hub.start(db)
+    hub.start(db)                                           # second dashboard: no new listeners
+    listened = [x[0] for x in db.log if x[1] == "listen"]
+    assert sorted(listened) == sorted(live_updates.COLLECTIONS)
+    assert ("audit_log", "where", "at", ">=") in db.log and ("custody", "where", "at", ">=") in db.log
+    assert not any(x[0] == "call_logs" and x[1] == "where" for x in db.log)
+    assert not hub.live()                                   # no first snapshots yet
+    for name in live_updates.COLLECTIONS:
+        hub.on_snapshot(name, [])
+    assert hub.live()
+    hub.stop()
+    assert not hub.live()
+
+
+def test_change_clears_the_cache_and_reaches_every_dashboard():
+    hub = live_updates.Hub()
+
+    async def run():
+        q1, q2 = hub.subscribe(), hub.subscribe()
+        hub.on_snapshot("call_logs", [change("ADDED")])     # first snapshot: current state, no event
+        investigator_cache.put("k", 1)
+        hub.on_snapshot("call_logs", [change("ADDED"), change("MODIFIED"), change("ADDED")])
+        e1 = await asyncio.wait_for(q1.get(), 1)
+        e2 = await asyncio.wait_for(q2.get(), 1)
+        hub.unsubscribe(q1)
+        hub.on_snapshot("call_logs", [change("REMOVED")])
+        return e1, e2, q1.qsize(), await asyncio.wait_for(q2.get(), 1)
+
+    e1, e2, left, e3 = asyncio.run(run())
+    assert e1 == e2 == {"topic": "calls", "collection": "call_logs", "changes": {"added": 2, "modified": 1}, "seq": 1}
+    assert investigator_cache.get("k") is None
+    assert left == 0 and e3["changes"] == {"removed": 1}
+
+
+def test_events_carry_no_document_data():
+    hub = live_updates.Hub()
+    secret = SimpleNamespace(type=SimpleNamespace(name="ADDED"),
+                             document=SimpleNamespace(to_dict=lambda: {"phone_number": "+60123456789"}))
+
+    async def run():
+        q = hub.subscribe()
+        hub.on_snapshot("call_logs", [])
+        hub.on_snapshot("call_logs", [secret])
+        return await asyncio.wait_for(q.get(), 1)
+
+    assert "+60123456789" not in json.dumps(asyncio.run(run()))
+
+
+def test_cache_lives_longer_only_while_the_listeners_run(monkeypatch):
+    t = [1000.0]
+    monkeypatch.setattr(investigator_cache.time, "monotonic", lambda: t[0])
+    investigator_cache.put("k", 1)
+    t[0] += 60
+    monkeypatch.setattr(investigator_cache, "is_live", lambda: True)
+    assert investigator_cache.get("k") == 1
+    monkeypatch.setattr(investigator_cache, "is_live", lambda: False)
+    assert investigator_cache.get("k") is None
+
+
+@pytest.fixture
+def client(monkeypatch):
+    monkeypatch.setattr(fb, "decode_token", lambda t: {"uid": t[5:], "email": "inv@x.org", "email_verified": True})
+    monkeypatch.setenv("INVESTIGATOR_UIDS", "inv")
+    monkeypatch.setenv("INVESTIGATOR_MFA", "off")
+    monkeypatch.setattr(live_ep, "get_db", lambda: FakeDb())
+    hub = live_updates.Hub()
+    monkeypatch.setattr(live_ep, "hub", hub)
+    monkeypatch.setattr(live_ep, "MAX_SECONDS", 0.6)
+    monkeypatch.setattr(live_ep, "PING_SECONDS", 0.2)
+    return TestClient(main.app), hub
+
+
+def test_sse_stream_needs_an_investigator(client):
+    c, _ = client
+    assert c.get("/api/v1/investigator/events").status_code == 401
+    assert c.get("/api/v1/investigator/events", headers={"Authorization": "Bearer good:alice"}).status_code == 403
+
+
+def test_sse_stream_says_hello_and_pings(client):
+    c, hub = client
+    with c.stream("GET", "/api/v1/investigator/events", headers={"Authorization": "Bearer good:inv"}) as r:
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+        text = "".join(r.iter_text())
+    assert text.startswith("retry: 5000")
+    assert 'event: hello\ndata: {"live": false}' in text
+    assert "event: ping" in text
+    assert hub.subscriber_count() == 0                      # unsubscribed when the stream ended

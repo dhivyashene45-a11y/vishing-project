@@ -187,13 +187,23 @@ class VishingCallScreeningService : CallScreeningService() {
 
     /** Case ID ("" if none) when the number is on the investigator blocklist, else null. */
     private fun flaggedEntry(number: String): String? {
-        val json = flutterPrefs().getString("flutter.scam_numbers", null) ?: return null
+        val prefs = flutterPrefs()
+        val json = prefs.getString("flutter.scam_numbers", null)
+        val syncedAt = try { prefs.getLong("flutter.scam_numbers_synced_at", 0L) } catch (_: Exception) { 0L }
+        val synced = if (syncedAt > 0) java.text.DateFormat.getDateTimeInstance().format(java.util.Date(syncedAt)) else "never"
+        if (json == null) {
+            Log.i(TAG, "blocklist: no list on this phone (synced: $synced)")
+            return null
+        }
         return try {
             val list = JSONArray(json)
-            (0 until list.length()).map { list.getJSONObject(it) }
+            val hit = (0 until list.length()).map { list.getJSONObject(it) }
                 .firstOrNull { PreCallRisk.sameNumber(it.optString("number"), number) }
-                ?.let { if (it.isNull("caseId")) "" else it.optString("caseId") }
-        } catch (_: Exception) {
+            Log.i(TAG, "blocklist: ${list.length()} numbers (synced: $synced); caller $number = " +
+                "${PreCallRisk.toE164(number)}; on the list: ${hit != null}")
+            hit?.let { if (it.isNull("caseId")) "" else it.optString("caseId") }
+        } catch (e: Exception) {
+            Log.w(TAG, "blocklist could not be read: $e")
             null
         }
     }

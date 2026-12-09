@@ -109,16 +109,35 @@ object PreCallRisk {
         return MOBILE_OR_TOLL_FREE.matches(national) || FIXED_LINE.matches(national)
     }
 
-    /** Same number written in different ways ("012-345 6789" and "+60123456789"). */
-    fun sameNumber(a: String, b: String): Boolean {
-        val x = key(a)
-        val y = key(b)
-        return x.length >= 3 && x == y
+    private val SEPARATORS = Regex("(?U)[\\s\\-().]")      // (?U): also no-break spaces, as in Dart/Python
+    private val E164 = Regex("^\\+[1-9][0-9]{7,14}$")
+
+    /**
+     * The number in E.164 (+60...), or null if it cannot be a phone number. The one shared rule:
+     * the same as normalizePhone (mobile_app/lib/utils/phone_format.dart) and normalize
+     * (backend/app/services/phone_numbers.py); all three are tested on mobile_app/test/phone_formats.txt.
+     */
+    fun toE164(raw: String?, defaultCountry: String = "60"): String? {
+        var s = (raw ?: "").replace(SEPARATORS, "")
+        s = when {
+            s.startsWith("00") -> "+" + s.substring(2)
+            s.startsWith("0") -> "+" + defaultCountry + s.substring(1)
+            s.startsWith(defaultCountry) && !s.startsWith("+") -> "+$s"
+            else -> s
+        }
+        return if (E164.matches(s)) s else null
     }
 
-    private fun key(n: String): String {
-        val c = clean(n)
-        return malaysianNational(c) ?: c.removePrefix("+").removePrefix("00")
+    /**
+     * Same number written in different ways ("011-1239 7026", "+60 11 1239 7026", "601112397026").
+     * Compared in E.164; short codes (999, 15888) cannot be E.164 and are compared as digits.
+     */
+    fun sameNumber(a: String, b: String): Boolean {
+        val x = toE164(a)
+        val y = toE164(b)
+        if (x != null || y != null) return x == y
+        val c = clean(a)
+        return c.length >= 3 && c == clean(b)
     }
 
     /** Which list the number is on. Blocked wins over reported. */

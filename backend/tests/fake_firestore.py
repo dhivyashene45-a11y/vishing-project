@@ -66,5 +66,9 @@ class FakeDb:
     def collection(self, name):
         return Query(self.store, name)
 
+    def get_all(self, refs):
+        for ref in refs:
+            yield ref.get()
+
     def transaction(self):
         return Tx()

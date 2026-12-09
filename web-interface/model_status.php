@@ -50,5 +50,6 @@ include 'templates/header.php';
             </div>
         </main>
     </div>
+<script src="live.js"></script>
 <script src="alert_toast.js"></script>
 <?php include 'templates/footer.php'; ?>

@@ -116,3 +116,42 @@ def test_flagged_number_is_high_before_an_in_app_call(world):
 def test_precheck_rule():
     assert pn.precheck(True, 0, flagged=True)["level"] == "high"
     assert pn.precheck(True, 0)["level"] == "low"
+
+
+@pytest.mark.parametrize("raw", ["+60155555555", "+60 15-555 5555", "015-555 5555", "0155555555",
+                                 "60155555555", "0060 15 555 5555"])
+def test_blocklist_lookup_in_any_format(world, raw):
+    from app.services import scam_numbers
+    block()
+    assert scam_numbers.entry(world, raw)["number"] == "+60155555555"
+
+
+def test_caller_number_in_another_format_is_still_flagged(world):
+    world.store["voip_calls"]["c1"]["callerNumber"] = "015-555 5555"
+    block("+60155555555")
+    r = client.get("/api/v1/voip/calls/c1/precheck", headers=ALICE).json()
+    assert r["level"] == "high" and r["flagged"] is True
+
+
+def test_call_log_keeps_the_precheck_shown_before_accept(world):
+    import app.api.endpoints.voip as voip
+    block()
+    shown = client.get("/api/v1/voip/calls/c1/precheck", headers=ALICE).json()
+    assert world.store["voip_calls"]["c1"]["precheck"]["flagged"] is True
+    # unblocked during the call: the log still has the check the phone showed while ringing
+    assert client.post("/api/v1/investigator/blocklist/+60155555555/unblock", headers=INV).status_code == 200
+    call = world.store["voip_calls"]["c1"] | {"acceptedAt": T0}
+    phone_shown = {"level": "high", "reasons": shown["reasons"] + ["Not in your contacts."]}
+    rec = voip.voip_log_record(world, "c1", call, "alice", "alice@x.org", {}, T0, "", phone_shown)
+    assert rec["preCallRisk"]["level"] == "high" and rec["preCallRisk"]["flagged"] is True
+    assert rec["preCallRisk"]["reasons"] == phone_shown["reasons"]
+    assert rec["preCallRisk"]["reasons"][0] == "Flagged by investigator."
+
+
+def test_phone_cannot_lower_the_server_precheck():
+    import app.api.endpoints.voip as voip
+    server = pn.precheck(True, 0, flagged=True)
+    merged = voip.merge_shown_precheck(server, {"level": "low", "reasons": []})
+    assert merged["level"] == "high" and merged["reasons"] == server["reasons"]
+    merged = voip.merge_shown_precheck(pn.precheck(True, 0), {"level": "medium", "reasons": ["Not in your contacts."]})
+    assert merged["level"] == "medium" and merged["reasons"][-1] == "Not in your contacts."

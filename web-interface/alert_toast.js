@@ -67,13 +67,20 @@ document.addEventListener("DOMContentLoaded", function () {
 
   let seenAlertIds = new Set(JSON.parse(localStorage.getItem('seenAlertIds') || '[]'));
 
-  // Poll at most once a minute, only while the page is visible. The time of the last poll is
-  // shared by all dashboard tabs (localStorage), so several open tabs do not multiply the reads.
+  // Real time: live.js tells us when call_logs changed (Firestore listener on the backend, pushed
+  // over Server-Sent Events); only then are the flagged calls read. Polling (at most once a minute,
+  // only while visible, shared by all tabs through localStorage) runs only while that stream is down.
   const POLL_MS = 60000;
   const lastPoll = () => Number(localStorage.getItem('alertLastPoll') || 0);
+  const streamUp = () => !!(window.VSLive && window.VSLive.connected);
+
+  window.addEventListener('vs-live', e => {
+    if (e.detail && e.detail.topic === 'calls') pollIfDue(true);
+  });
 
   function pollIfDue(force) {
     if (document.visibilityState !== 'visible') return;
+    if (!force && streamUp()) return;
     if (!force && Date.now() - lastPoll() < POLL_MS) return;
     localStorage.setItem('alertLastPoll', String(Date.now()));
     pollInterceptedCalls();
@@ -124,7 +131,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }, 10000);
   }
 
-  // Check every 5 s whether a poll is due (no request unless 60 s have passed and the page is visible).
+  // Check every 5 s whether a poll is due (no request while live, or unless 60 s have passed).
   setInterval(() => pollIfDue(false), 5000);
   document.addEventListener('visibilitychange', () => pollIfDue(false));
   // After the Refresh button the page has just read fresh data; the poll then uses that.

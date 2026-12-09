@@ -103,5 +103,37 @@ class PreCallRiskTest {
         assertEquals(Listed.BLOCKED, PreCallRisk.listed("+60123456789", setOf("012-345 6789"), setOf("012-345 6789")))
         assertEquals(Listed.REPORTED, PreCallRisk.listed("+60123456789", emptySet(), setOf("0123456789")))
         assertEquals(Listed.NONE, PreCallRisk.listed(null, setOf("012"), emptySet()))
+        assertTrue(PreCallRisk.sameNumber("999", "999"))            // short codes: compared as digits
+    }
+
+    /** mobile_app/test/phone_formats.txt: the same table the Dart and backend tests read. */
+    private fun formatCases(): List<Pair<String, String?>> {
+        val file = listOf("../../test/phone_formats.txt", "../test/phone_formats.txt", "test/phone_formats.txt")
+            .map { File(it) }.first { it.exists() }
+        return file.readLines().filter { it.isNotBlank() && !it.startsWith("#") }.map { line ->
+            val i = line.lastIndexOf('|')
+            val raw = line.substring(0, i).trim()
+            val want = line.substring(i + 1).trim()
+            (if (raw == "<empty>") "" else raw) to (if (want == "-") null else want)
+        }
+    }
+
+    @Test
+    fun sharedFormatTableGivesTheSameE164AsDartAndTheBackend() {
+        val cases = formatCases()
+        assertTrue(cases.size > 20)
+        for ((raw, want) in cases) assertEquals("raw \"$raw\"", want, PreCallRisk.toE164(raw))
+        assertEquals("+601112397026", PreCallRisk.toE164("+60\u00a011\u00a01239\u00a07026"))
+    }
+
+    @Test
+    fun blocklistEntryMatchesTheCallerInEveryFormat() {
+        for ((raw, want) in formatCases()) {
+            assertEquals("raw \"$raw\"", want == "+601112397026", PreCallRisk.sameNumber("+601112397026", raw))
+        }
+        // flagged number: High with the reason, whatever format Android gives the caller ID in
+        val r = PreCallRisk.score("011-1239 7026", false, false, Listed.NONE, PreCallRisk.Flag.FLAGGED)
+        assertEquals("high", r.level)
+        assertTrue(r.reasons.contains("Flagged by investigator."))
     }
 }

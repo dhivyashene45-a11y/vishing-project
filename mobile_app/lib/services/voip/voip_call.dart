@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../phone_service.dart';
+import '../scam_list.dart';
 import '../../utils/wav_pcm.dart';
 import 'clip_pusher.dart';
 import 'remote_audio_recorder.dart';
@@ -33,7 +34,10 @@ class VoipCall extends ChangeNotifier {
   final String peerNumber;
   final bool peerVerified;
   String contactName = '';
-  Map<String, dynamic>? precheck; // incoming calls only
+  /// Module 1 result for incoming calls, worked out once while ringing. It never changes after
+  /// that (Accept does not re-check), and the same map is saved in the call log by finish().
+  Map<String, dynamic>? get precheck => _precheck;
+  Map<String, dynamic>? _precheck;
   final bool isCaller;
 
   /// Plays this file into the call instead of the microphone (test mode).
@@ -175,6 +179,7 @@ class VoipCall extends ChangeNotifier {
 
   /// Module 1 for in-app calls: risk of the caller's number, before answering.
   Future<void> _runPrecheck() async {
+    if (_precheck != null) return;
     final checkedContacts = await _lookUpContact();
     try {
       final r = await VoipApi.precheck(callId);
@@ -186,15 +191,34 @@ class VoipCall extends ChangeNotifier {
         reasons.add('Not in your contacts.');
         if (level == 'low') level = 'medium';
       }
-      precheck = {...r, 'level': level, 'reasons': reasons};
+      _precheck ??= {...r, 'level': level, 'reasons': reasons};
       _verifiedFromServer = r['verified'] == true;
     } catch (e) {
-      precheck = {
+      _precheck ??= {
         'level': 'unknown',
         'reasons': ['The number could not be checked: $e'],
       };
     }
+    debugPrint('[VS] in-app pre-call risk $callId: ${_precheck!['level']} '
+        'flagged=${_precheck!['flagged']} reasons=${_precheck!['reasons']}');
     _notify();
+    if (_precheck!['flagged'] == true) await _refuseFlagged();
+  }
+
+  /// The server says the caller is on the investigator blocklist, but this phone's copy did not
+  /// have the number (not synced yet): refuse the call anyway, unless this user allowed it.
+  Future<void> _refuseFlagged() async {
+    if (phase != CallPhase.ringing || await ScamList.isAllowed(peerNumber)) return;
+    ScamList.syncIfDue(force: true, why: 'server flagged a caller');
+    const hit = FlaggedNumber('', null);
+    debugPrint('[VS] in-app call $callId refused: flagged by the server, '
+        'not yet in this phone\'s list');
+    await ScamList.logBlockedCall(peerNumber, hit);
+    try {
+      await _calls.doc(callId).update(
+          {'status': 'declined', 'endedAt': FieldValue.serverTimestamp()});
+    } catch (_) {}
+    await _close(hit.blockedReason);
   }
 
   bool? _verifiedFromServer;
@@ -256,6 +280,7 @@ class VoipCall extends ChangeNotifier {
   Future<void> accept() async {
     if (phase != CallPhase.ringing) return;
     _native.invokeMethod('setRinging', {'on': false}).ignore();
+    debugPrint('[VS] accepted $callId; pre-call risk kept: ${_precheck?['level']}');
     phase = CallPhase.connecting;
     _notify();
     try {
@@ -606,7 +631,12 @@ class VoipCall extends ChangeNotifier {
     // With detection off there is no result, so no log is saved.
     if (_answered && detector != null) {
       try {
-        final r = await VoipApi.finish(callId, contactName: contactName);
+        final p = _precheck;
+        final r = await VoipApi.finish(callId,
+            contactName: contactName,
+            preCallRisk: p == null
+                ? null
+                : {'level': p['level'], 'reasons': p['reasons']});
         debugPrint('[VS] voip log saved: ${r['logId']} status=${r['status']}');
       } catch (e) {
         debugPrint('[VS] voip log not saved: $e');

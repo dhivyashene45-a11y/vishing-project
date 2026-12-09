@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../config/app_config.dart';
 import '../services/grant_service.dart';
+import '../services/scam_list.dart';
+import '../utils/myt_time.dart';
 import '../utils/dev_mode.dart';
 import 'phone_number_screen.dart';
 import '../services/voip/voip_settings.dart';
@@ -350,6 +352,10 @@ class _PreCallSettingsState extends State<_PreCallSettings>
   bool _silence = false;
   bool? _roleHeld;
   int _blocked = 0, _reported = 0;
+  DateTime? _synced;
+  int _flagged = 0;
+  bool _syncing = false;
+  String? _syncError;
 
   @override
   void initState() {
@@ -379,8 +385,12 @@ class _PreCallSettingsState extends State<_PreCallSettings>
       blocked = (lists?['blocked'] as List?)?.length ?? 0;
       reported = (lists?['reported'] as List?)?.length ?? 0;
     } catch (_) {}
+    final synced = await ScamList.lastSynced();
+    final flagged = await ScamList.count();
     if (!mounted) return;
     setState(() {
+      _synced = synced;
+      _flagged = flagged;
       _silence = p.getBool(_PreCallSettings.silenceKey) ?? false;
       _roleHeld = held;
       _blocked = blocked;
@@ -388,9 +398,37 @@ class _PreCallSettingsState extends State<_PreCallSettings>
     });
   }
 
+  Future<void> _syncNow() async {
+    setState(() {
+      _syncing = true;
+      _syncError = null;
+    });
+    final ok = await ScamList.syncIfDue(force: true, why: 'Sync now');
+    await _load();
+    if (mounted) {
+      setState(() {
+        _syncing = false;
+        _syncError = ok ? null : 'Not synced: check the internet and that you are signed in.';
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(children: [
+      ListTile(
+        title: const Text('Investigator blocklist',
+            style: TextStyle(color: AppTheme.textPrimary)),
+        subtitle: Text(
+            '$_flagged numbers on this phone. Last synced: '
+            '${_synced == null ? 'never' : formatMyt(_synced!)}'
+            '${_syncError == null ? '' : '\n$_syncError'}',
+            style: AppTheme.bodySmall),
+        trailing: _syncing
+            ? const SizedBox(
+                width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+            : TextButton(onPressed: _syncNow, child: const Text('Sync now')),
+      ),
       ListTile(
         title: const Text('Caller risk alert while ringing',
             style: TextStyle(color: AppTheme.textPrimary)),

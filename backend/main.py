@@ -57,6 +57,22 @@ async def quota_reached(_request: Request, _exc: ResourceExhausted):
     return JSONResponse(status_code=503, content={"detail": QUOTA_MESSAGE}, headers={"Retry-After": "3600"})
 
 
+from app.core import timing  # noqa: E402
+
+timing.install()
+
+
+@app.middleware("http")
+async def server_timing(request: Request, call_next):
+    """Server-Timing header: backend time, Firestore and Firebase Auth time (dashboard speed)."""
+    if request.url.path.endswith("/investigator/events"):
+        return await call_next(request)            # a stream that stays open: no total time
+    t = timing.start()
+    response = await call_next(request)
+    response.headers["Server-Timing"] = timing.header(t)
+    return response
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -90,6 +106,7 @@ except Exception as exc:
 
 
 from app.api.endpoints.investigator import router as investigator_router  # noqa: E402
+from app.api.endpoints.live import router as live_router  # noqa: E402
 from app.api.endpoints.voip import router as voip_router  # noqa: E402
 
 from app.api.endpoints.otp import router as otp_router  # noqa: E402
@@ -102,6 +119,7 @@ app.include_router(otp_router, prefix="/api/v1")
 app.include_router(phone_router, prefix="/api/v1")
 app.include_router(voip_batch_router, prefix="/api/v1")
 app.include_router(investigator_router, prefix="/api/v1")
+app.include_router(live_router, prefix="/api/v1")
 app.include_router(sharing_router, prefix="/api/v1")
 
 

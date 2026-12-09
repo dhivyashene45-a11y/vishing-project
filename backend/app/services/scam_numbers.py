@@ -8,6 +8,7 @@ case's custody log hold the full history.
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from ..core.timeutil import utc_iso, utc_now
+from .phone_numbers import normalize
 
 COLLECTION = "scam_numbers"
 
@@ -23,7 +24,9 @@ def active(db) -> list:
 
 
 def entry(db, number: str) -> dict | None:
-    """The active entry for this E.164 number, or None."""
+    """The active entry for this number, or None. Any format: it is looked up in E.164
+    (phone_numbers.normalize, the same rule as the app and the call-screening service)."""
+    number = normalize(number or "")
     if not number:
         return None
     snap = db.collection(COLLECTION).document(number).get()

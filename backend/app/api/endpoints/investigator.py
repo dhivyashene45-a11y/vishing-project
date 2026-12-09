@@ -4,12 +4,14 @@ or emailed code, INVESTIGATOR_MFA) and the session by app.core.investigator_sess
 server (UID list in .env). Evidence, custody, audit and consent records are append-only; there
 is no delete endpoint.
 """
+import contextvars
 import csv
 import hashlib
 import io
 import json
 import os
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Literal, Optional
 
@@ -21,6 +23,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from pydantic import BaseModel, Field
 
 from ...core import investigator_session as sess
+from ...core import timing
 from ...core.firebase import current_investigator, get_db, investigator_uids
 from ...core.timeutil import to_utc, utc_iso, utc_now
 from ...models.wav2vec2_model import BACKEND_DIR, get_shared_detector
@@ -170,9 +173,36 @@ def _granted(db, investigator: dict) -> dict:
             if mine and (d.to_dict().get("investigatorEmail") or "").lower() == mine}
 
 
-def _decision(db, uid: str, grant: dict) -> str:
-    snap = db.collection("investigator_decisions").document(uid).get()
-    d = (snap.to_dict() or {}) if snap.exists else {}
+def _accounts(uids: list) -> dict:
+    """_account for many users in one Firebase Auth round trip (up to 100 users per call)."""
+    out, uids = {}, list(dict.fromkeys(uids))
+    for i in range(0, len(uids), 100):
+        chunk = uids[i:i + 100]
+        try:
+            found = auth.get_users([auth.UidIdentifier(u) for u in chunk])
+            for u in found.users:
+                out[u.uid] = (u.email, bool(u.email_verified))
+            for u in chunk:
+                out.setdefault(u, (None, False))      # not found: no account
+        except Exception:                             # Auth not reachable as a batch: one by one
+            out.update({u: _account(u) for u in chunk})
+    return out
+
+
+def _decision_docs(db, uids: list) -> dict:
+    """investigator_decisions for many users in one Firestore round trip."""
+    if not uids:
+        return {}
+    refs = [db.collection("investigator_decisions").document(u) for u in uids]
+    return {s.id: ((s.to_dict() or {}) if s.exists else {}) for s in db.get_all(refs)}
+
+
+def _decision(db, uid: str, grant: dict, doc: dict | None = None) -> str:
+    """doc: the user's investigator_decisions document when already read (see _decision_docs)."""
+    if doc is None:
+        snap = db.collection("investigator_decisions").document(uid).get()
+        doc = (snap.to_dict() or {}) if snap.exists else {}
+    d = doc
     status = d.get("status", "pending")
     granted_at, decided_at = grant.get("updatedAt"), d.get("decidedAt")
     if (status != "pending" and isinstance(granted_at, datetime) and isinstance(decided_at, datetime)
@@ -183,19 +213,26 @@ def _decision(db, uid: str, grant: dict) -> str:
 
 def _cases(db, investigator: dict, include_test: bool = True) -> list:
     """include_test=False leaves out test accounts (test_seed, made by seed_test_data.py)."""
+    grants = {uid: g for uid, g in _granted(db, investigator).items()
+              if include_test or g.get("test_seed") is not True}
+    # one round trip each for the accounts and the decisions (not two per user)
+    accounts = _accounts(list(grants))
+    decisions = _decision_docs(db, list(grants))
     cases = []
-    for uid, grant in _granted(db, investigator).items():
-        if grant.get("test_seed") is True and not include_test:
-            continue
-        email, verified = _account(uid)
+    for uid, grant in grants.items():
+        email, verified = accounts.get(uid, (None, False))
         if not email:
             continue
         when = grant.get("updatedAt")
-        cases.append({"doc_id": uid, "userEmail": email, "verified": verified, "status": _decision(db, uid, grant),
+        cases.append({"doc_id": uid, "userEmail": email, "verified": verified,
+                      "status": _decision(db, uid, grant, decisions.get(uid, {})),
                       "scope": grant.get("scope") or fx.CONSENT_SCOPE,
                       "requestedAt": utc_iso(when) if isinstance(when, datetime) else None,
                       "test_seed": grant.get("test_seed") is True})
     return cases
+
+
+_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="dashboard")
 
 
 def _rows(db, case: dict) -> list:
@@ -214,8 +251,12 @@ def _overview(db, investigator: dict, include_test: bool, fresh: bool) -> tuple[
     hit = None if fresh else investigator_cache.get(key)
     if hit is None:
         cases = _cases(db, investigator, include_test)
-        hit = investigator_cache.put(key, (cases, {c["doc_id"]: _rows(db, c) for c in cases
-                                                   if c["status"] == "accepted"}))
+        accepted = [c for c in cases if c["status"] == "accepted"]
+        with timing.parallel():
+            # each user's call logs in parallel: one round-trip time instead of one per user
+            ctxs = [contextvars.copy_context() for _ in accepted]
+            rows = list(_POOL.map(lambda pair: pair[0].run(_rows, db, pair[1]), zip(ctxs, accepted)))
+        hit = investigator_cache.put(key, (cases, {c["doc_id"]: r for c, r in zip(accepted, rows)}))
     return hit
 
 
