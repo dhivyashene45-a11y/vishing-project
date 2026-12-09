@@ -19,9 +19,18 @@ Detection through the loudspeaker path was weak. On 33 phone-speaker test segmen
 against 0.97 on the dataset test set. In a later check, real and AI voices overlapped completely on this path
 (real −2.5 to +3.9 log-odds, AI +0.7 to +3.5). Speaker mode therefore shows "Uncertain" and never raises an AI alert.
 
+The reason is a platform rule: Android gives the audio of a cellular call only to system apps (the
+`CAPTURE_AUDIO_OUTPUT` permission is not granted to apps from outside the system image). A normal app can only
+hear what the loudspeaker plays into its own microphone, which is the weak path above.
+
 To analyse calls held to the ear, the app now offers its own calls (VoIP). In an in-app call the app receives
 the other person's decoded voice digitally, so no loudspeaker or microphone is in the analysis path.
-SIM calls keep the pre-call number check (Module 1) and the speaker-mode analysis (no verdict).
+
+**Decision (9 Dec 2026): Module 2 runs on in-app calls only.** The speakerphone voice check for SIM calls was
+removed: SIM calls stay in earpiece mode and are never switched to the loudspeaker. For a SIM call the app
+gives the pre-call caller risk (Module 1, `VishingCallScreeningService`, while it rings) and logs the answered
+call with that risk. Its notification shows the risk, the reasons and "Voice check runs on Vishing Shield
+calls". In-app calls keep the full Module 2 live check.
 
 ## 2. Architecture
 
@@ -97,6 +106,18 @@ Before the person called answers, the incoming screen shows LOW / MEDIUM / HIGH 
 
 After an answered call the user can report the number.
 
+### Investigator blocklist
+
+An investigator can block a number from a call or case page, or on the Blocklist page (number, reason,
+optional case ID and review date). Every block and unblock is written to the audit trail and, with a case,
+to that case's chain of custody. Phones download the active numbers (number and case ID only, not the reason)
+on app open and daily, and keep them locally. A listed number scores HIGH ("Flagged by investigator"):
+
+- SIM call: `VishingCallScreeningService` rejects it before it rings and logs "Blocked: flagged by investigator (case)".
+- In-app call: the app declines it without ringing and logs the same text.
+- The user can tap "Allow this number" (call history or the blocked-call notification). Calls from it then
+  ring on that phone only, still with a HIGH warning, and are never silenced.
+
 ## 4. Firestore changes
 
 | Collection | Written by | Read by | Content |
@@ -106,6 +127,7 @@ After an answered call the user can report the number.
 | `number_reports/{E.164}/by/{uid}` | backend only | nobody | reason, time |
 | `call_logs/{id}` (VoIP) | backend only | owner; investigator through backend if shared and accepted | `channel: voip`, callId, peerUid, analysedParty, phone_number, peerNumberVerified, analysesCount, confidenceScore, alertTimeSeconds, riskTimeline, modelVersion, calibrationProfile, simulated, status |
 | `access_grants/{uid}` | the user | the user | sharing with the investigator on/off |
+| `scam_numbers/{E.164}` | backend only (investigator dashboard) | nobody directly; phones download number + case ID from `GET /api/v1/numbers/flagged` | number, reason, caseId, investigator, blockedAt, reviewDate, active (unblock sets active=false; history in the audit trail and the case's custody log) |
 
 All times are stored in UTC and shown in Malaysia time with the label "MYT (UTC+08:00)".
 
@@ -190,7 +212,10 @@ custom audio track with `enableAudioProcessing: true`, so test audio passes the 
 - Incoming calls ring only while the app is open (no background push yet).
 - Phone verification by SMS needs the Firebase Blaze plan.
 - A number report is a signal, not proof; reports can be misused, so one user counts once per number.
-- Speaker mode (SIM calls) gives no AI verdict.
+- SIM calls get no voice check at all (Module 2 runs on in-app calls only); they get the pre-call risk.
+- The investigator blocklist works on the phone only after a sync (on app open, then daily while the app or
+  the protection service runs). A number blocked a minute ago can still ring on a phone that has not synced.
+  Each user can allow a blocked number on their own phone.
 
 ## 8. Data collection and evaluation procedure
 

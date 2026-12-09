@@ -1,9 +1,11 @@
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'dart:async';
+
 import 'call_stream_processor.dart';
+import 'scam_list.dart';
 
 class VishingTaskHandler extends TaskHandler {
   static const MethodChannel _roleChannel =
@@ -12,47 +14,21 @@ class VishingTaskHandler extends TaskHandler {
   @override
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
     CallStreamProcessor.initializeListener();
+    // Keeps the investigator blocklist fresh (daily) while protection runs, even with the app closed.
+    ScamList.syncIfDue();
+    _blocklistTimer = Timer.periodic(
+        const Duration(hours: 1), (_) => ScamList.syncIfDue());
   }
+
+  Timer? _blocklistTimer;
 
   @override
   void onRepeatEvent(DateTime timestamp) {}
 
   @override
   Future<void> onDestroy(DateTime timestamp) async {
+    _blocklistTimer?.cancel();
     CallStreamProcessor.dispose();
-  }
-
-  static Future<void> _initializeNotifications(
-      FlutterLocalNotificationsPlugin plugin) async {
-    const AndroidInitializationSettings initializationSettingsAndroid =
-        AndroidInitializationSettings('ic_stat_shield');
-    const InitializationSettings initializationSettings =
-        InitializationSettings(android: initializationSettingsAndroid);
-
-    await plugin.initialize(initializationSettings);
-  }
-
-  static Future<void> showVoiceNotification(String title, String text,
-      {bool warning = false}) async {
-    final FlutterLocalNotificationsPlugin plugin =
-        FlutterLocalNotificationsPlugin();
-    await _initializeNotifications(plugin);
-    await plugin.show(
-      998, // 997: pre-call risk alert, 999: blocked call
-      title,
-      text,
-      NotificationDetails(
-        android: AndroidNotificationDetails(
-          warning ? 'spam_calls_channel' : 'voice_check_channel',
-          warning ? 'Suspicious Call Alerts' : 'Voice check information',
-          importance: warning ? Importance.max : Importance.defaultImportance,
-          priority: warning ? Priority.high : Priority.defaultPriority,
-          icon: 'ic_stat_shield',
-          color: const Color(0xFF6200EE), // AppTheme.accent
-          styleInformation: BigTextStyleInformation(text),
-        ),
-      ),
-    );
   }
 
   static Future<Map<String, dynamic>> checkContact(
