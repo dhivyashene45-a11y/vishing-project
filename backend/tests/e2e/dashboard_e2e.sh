@@ -98,7 +98,25 @@ check "TC14 forged form (bad CSRF) refused" 'grep -q "form has expired" "$OUT/ca
 page "custody_log.php?id=$CASE" cust.html
 for w in "case opened" "evidence acquired" "hash verified" "status changed" "note added" "intact"; do
   check "TC16 custody log: $w" 'grep -q "$w" "$OUT/cust.html"'; done
+# ---- TC21 investigator blocklist: block from the case, list, app download, custody + audit, unblock
+NUM=$(grep -o 'name="number" value="[^"]*"' "$OUT/an.html" | head -1 | sed 's/.*value="//;s/"//')
+page "case.php?id=$CASE" case5.html
+check "TC21 call and case pages offer Block number ($NUM)" '[ -n "$NUM" ] && grep -q "Block number" "$OUT/case5.html"'
+T=$(csrf "$OUT/case5.html")
+R=$(post blk.html -d "csrf=$T&do=block&reason=Impersonates+a+bank&case_id=$CASE&review_date=2099-01-01&back_page=case&back_id=$CASE" --data-urlencode "number=$NUM" "$W/blocklist.php")
+check "TC21 block from the case page returns to the case" '[ "${R#* }" = "$W/case.php?id=$CASE" ]'
+page blocklist.php bl.html
+check "TC21 blocklist shows number, reason, case, investigator, review date" 'grep -q -- "$NUM" "$OUT/bl.html" && grep -q "Impersonates a bank" "$OUT/bl.html" && grep -q "$CASE" "$OUT/bl.html" && grep -q "investigator@lab.test" "$OUT/bl.html" && grep -q "2099-01-01" "$OUT/bl.html"'
+curl -s "$B/numbers/flagged" -H "Authorization: Bearer good:alice" > "$OUT/flagged.json"
+check "TC21 app download: number and case ID, no reason" 'grep -q "$CASE" "$OUT/flagged.json" && ! grep -q "Impersonates" "$OUT/flagged.json"'
+T=$(csrf "$OUT/bl.html")
+post unblk.html -d "csrf=$T&do=unblock&reason=Number+reassigned" --data-urlencode "number=$NUM" "$W/blocklist.php" > /dev/null
+page blocklist.php bl2.html
+check "TC21 unblock removes it from the list" 'grep -q "No blocked numbers" "$OUT/bl2.html"'
+page "custody_log.php?id=$CASE" cust2.html
+check "TC21 case custody log: number blocked and unblocked" 'grep -q "number blocked" "$OUT/cust2.html" && grep -q "number unblocked" "$OUT/cust2.html"'
 page audit.php audit.html
+check "TC21 audit trail: number blocked and unblocked" 'grep -q "number blocked" "$OUT/audit.html" && grep -q "number unblocked" "$OUT/audit.html"'
 for w in ">login<" "login code sent" "login failed" "request accepted" "view call" "case opened" "verify hash"; do
   check "TC16 audit trail: $w" 'grep -q "$w" "$OUT/audit.html"'; done
 curl -s -b "$J" -D "$OUT/pdf.h" -o "$OUT/report.pdf" "$W/api/export_pdf.php?id=$CASE"

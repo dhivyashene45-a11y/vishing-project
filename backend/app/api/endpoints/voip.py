@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from ...core.firebase import current_user, get_db
 from ...core.timeutil import to_utc, utc_now
 from ...models.wav2vec2_model import get_shared_detector, session_store
-from ...services import investigator_cache, phone_numbers, voip_eval
+from ...services import investigator_cache, phone_numbers, scam_numbers, voip_eval
 from ...services.agora_token import build_voice_token
 
 router = APIRouter()
@@ -78,7 +78,9 @@ def voip_log_record(db, call_id: str, call: dict, uid: str, user_email: str, res
         # the same check the phone showed before answering (number verified, reports by others)
         owner = phone_numbers.owner_of(db, call.get("callerNumber", ""))
         verified = bool(owner and owner["uid"] == call.get("callerUid") and owner["verified"])
-        pre_call = phone_numbers.precheck(verified, phone_numbers.report_count(db, call.get("callerNumber", "")))
+        number = call.get("callerNumber", "")
+        pre_call = phone_numbers.precheck(verified, phone_numbers.report_count(db, number),
+                                          scam_numbers.entry(db, number) is not None)
     try:
         threshold = float(get_shared_detector().profile("voip")["threshold"])
     except Exception:

@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:permission_handler/permission_handler.dart';
+import '../services/scam_list.dart';
 import '../services/vishing_task_handler.dart';
 import '../services/voip/voip_batch.dart';
 import '../services/voip/voip_call.dart';
@@ -28,7 +29,7 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _currentIndex = 0;
 
   final List<Widget> _screens = [
@@ -42,9 +43,21 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initializeProtectionAndSync();
     _incoming = VoipCall.incomingCalls().listen(_onIncoming,
         onError: (e) => debugPrint('[VS] incoming calls: $e'));
+    // Investigator blocklist: on app open, then once a day while the app is open.
+    ScamList.syncIfDue();
+    _blocklistTimer = Timer.periodic(
+        const Duration(hours: 1), (_) => ScamList.syncIfDue());
+  }
+
+  Timer? _blocklistTimer;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) ScamList.syncIfDue();
   }
 
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _incoming;
@@ -57,21 +70,41 @@ class _HomeScreenState extends State<HomeScreen> {
       if (created is! Timestamp || !_seenCalls.add(doc.id)) continue;
       final age = DateTime.now().difference(created.toDate()).inSeconds;
       if (age > 60 || VoipCall.active != null) continue; // old, or busy
-      final call = VoipCall.incoming(doc.id, doc.data());
-      Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => InCallScreen(call: call)));
-      // Batch receiver screen open: simulated calls are answered without a tap.
-      if (BatchReceiver.armed && doc.data()['simulated'] == true) {
-        call.autoAccept();
-      } else if (doc.data()['simulated'] == true) {
-        debugPrint('[VS] simulated call rings: "Receive batch calls" is off, answer by hand');
-      }
+      _ring(doc.id, doc.data());
       break;
+    }
+  }
+
+  /// Refuses calls from numbers on the investigator blocklist (unless allowed), else rings.
+  Future<void> _ring(String callId, Map<String, dynamic> data) async {
+    final number = (data['callerNumber'] ?? '').toString();
+    final hit = await ScamList.lookup(number);
+    if (hit != null) {
+      debugPrint('[VS] in-app call $callId refused: ${hit.blockedReason}');
+      await VoipCall.refuse(callId);
+      await ScamList.logBlockedCall(number, hit);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('Call from $number blocked: ${hit.blockedReason.substring(9)}')));
+      }
+      return;
+    }
+    if (!mounted || VoipCall.active != null) return;
+    final call = VoipCall.incoming(callId, data);
+    Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => InCallScreen(call: call)));
+    // Batch receiver screen open: simulated calls are answered without a tap.
+    if (BatchReceiver.armed && data['simulated'] == true) {
+      call.autoAccept();
+    } else if (data['simulated'] == true) {
+      debugPrint('[VS] simulated call rings: "Receive batch calls" is off, answer by hand');
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _blocklistTimer?.cancel();
     _incoming?.cancel();
     super.dispose();
   }

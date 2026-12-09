@@ -74,6 +74,11 @@ if (isset($pending_notifications) && is_array($pending_notifications)) {
             <i class="fa-solid fa-link w-5 text-center"></i>
             <span>Chain of Custody</span>
         </a>
+        <a href="blocklist.php"
+           class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition <?= ($current_page == 'blocklist.php') ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'; ?>">
+            <i class="fa-solid fa-ban w-5 text-center"></i>
+            <span>Blocklist</span>
+        </a>
         <a href="audit.php"
            class="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition <?= ($current_page == 'audit.php') ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'; ?>">
             <i class="fa-solid fa-clipboard-list w-5 text-center"></i>

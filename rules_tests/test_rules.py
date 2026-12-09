@@ -206,6 +206,7 @@ def run():
     # --- in-app calls
     write("admin", "phone_index/+60111111111", {"uid": "alice", "verified": False})
     write("admin", "phone_index/+60122222222", {"uid": "bob", "verified": False})
+    write("admin", "scam_numbers/+60133333333", {"number": "+60133333333", "active": True, "caseId": "VS-2026-0001"})
 
     def call(cid, uid="alice", number="+60111111111", to="bob", verified=False, **more):
         return {"callerUid": uid, "callerNumber": number, "callerNumberVerified": verified, "calleeUid": to,
@@ -249,6 +250,10 @@ def run():
         check("read phone_index", p, get(p, "phone_index/+60111111111"), False)
         check("list phone_index", p, list_all(p, "phone_index"), False)
         check("write phone_index", p, write(p, "phone_index/+60111111111", {"uid": "mallory"}, "update"), False)
+        check("read scam_numbers", p, get(p, "scam_numbers/+60133333333"), False)
+        check("list scam_numbers", p, list_all(p, "scam_numbers"), False)
+        check("unblock scam_numbers", p, write(p, "scam_numbers/+60133333333", {"active": False}, "update"), False)
+        check("add to scam_numbers", p, write(p, "scam_numbers/+60144444444", {"number": "+60144444444", "active": True}), False)
     for coll in ("system_state", "blocked_numbers", "intercepted_calls", "investigator_requests",
                  "access_requests", "reports", "anything_else"):
         for p in PEOPLE:

@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from ...core.firebase import current_user, get_db
 from ...core.timeutil import utc_now
 from ...services import phone_numbers as pn
+from ...services import scam_numbers
 
 router = APIRouter()
 
@@ -110,4 +111,13 @@ def precheck(call_id: str, user: dict = Depends(current_user)):
         raise HTTPException(status_code=403, detail="This call is not for you.")
     owner = pn.owner_of(db, call.get("callerNumber", ""))
     verified = bool(owner and owner["uid"] == call.get("callerUid") and owner["verified"])
-    return {"number": call.get("callerNumber"), **pn.precheck(verified, pn.report_count(db, call.get("callerNumber", "")))}
+    number = call.get("callerNumber", "")
+    return {"number": call.get("callerNumber"),
+            **pn.precheck(verified, pn.report_count(db, number), scam_numbers.entry(db, number) is not None)}
+
+
+@router.get("/numbers/flagged")
+def flagged_numbers(user: dict = Depends(current_user)):
+    """Investigator blocklist for the phone: number and case ID only. The app syncs it on open and daily."""
+    numbers = scam_numbers.for_app(get_db())
+    return {"numbers": numbers, "count": len(numbers)}

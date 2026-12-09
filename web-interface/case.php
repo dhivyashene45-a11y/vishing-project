@@ -130,6 +130,12 @@ $input = 'bg-[#0d111c] border border-slate-700 rounded-lg px-3 py-2 text-sm text
         Verify recomputes it from the live call log: <b>match</b> = unchanged, <b>modified</b> = changed since acquisition.</p>
 </section>
 
+<section class="bg-[#111625] rounded-xl border border-slate-800/80 p-5">
+    <h3 class="text-sm font-bold text-slate-200 mb-3">Block a number from this case</h3>
+    <?= blockNumberForm(array_map(fn($ev) => $ev['row']['phone'], $d['evidence']), [$id], 'case', $id)
+        ?: '<p class="text-sm text-slate-500">No caller numbers in the evidence.</p>' ?>
+</section>
+
 <section class="bg-[#111625] rounded-xl border border-slate-800/80 p-5 overflow-x-auto">
     <div class="flex items-center justify-between mb-3">
         <h3 class="text-sm font-bold text-slate-200">Chain of custody</h3>

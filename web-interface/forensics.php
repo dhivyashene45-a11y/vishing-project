@@ -151,4 +151,8 @@ echo card(
     </table>
 </section>
 <?php endif; ?>
+<section class="bg-[#111625] rounded-xl border border-slate-800/80 p-5">
+    <h3 class="text-sm font-bold text-slate-200 mb-3">Block the caller's number</h3>
+    <?= blockNumberForm([$row['phone']], $d['cases'], 'forensics', $id) ?: '<p class="text-sm text-slate-500">No caller number recorded for this call.</p>' ?>
+</section>
 <?php pageEnd();

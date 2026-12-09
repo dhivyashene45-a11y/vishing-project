@@ -16,6 +16,7 @@ class PreCallRiskTest {
     data class Case(
         val id: String, val profile: String, val number: String?, val hidden: Boolean,
         val inContacts: Boolean?, val listed: Listed, val expectedScore: Int, val expectedLevel: String,
+        val flag: PreCallRisk.Flag = PreCallRisk.Flag.NONE,
     )
 
     private val scenarios =
@@ -36,6 +37,10 @@ class PreCallRiskTest {
             Case("S14", "Contacts not checked, foreign number", "+44 7700 900014", false, null, Listed.NONE, 10, "low"),
             Case("S15", "Unknown foreign number via 00 prefix", "0044 7700 900015", false, false, Listed.NONE, 25, "low"),
             Case("S16", "Hidden caller ID shown as empty string", "", false, null, Listed.NONE, 40, "medium"),
+            Case("S17", "Unknown number on the investigator blocklist (rejected)", "012-000 0017", false, false, Listed.NONE, 75, "high", PreCallRisk.Flag.FLAGGED),
+            Case("S18", "Blocklisted number the user allowed (rings, warned)", "012-000 0018", false, false, Listed.NONE, 75, "high", PreCallRisk.Flag.ALLOWED),
+            Case("S19", "Saved contact on the investigator blocklist", "012-000 0019", false, true, Listed.NONE, 60, "high", PreCallRisk.Flag.FLAGGED),
+            Case("S20", "Foreign number on the investigator blocklist", "+44 7700 900020", false, false, Listed.NONE, 85, "high", PreCallRisk.Flag.FLAGGED),
         )
 
     /** Official hotlines as I know them (not re-checked on the websites), as unknown callers. */
@@ -55,7 +60,7 @@ class PreCallRiskTest {
         val rows = mutableListOf<String>()
         var correct = 0
         for (c in scenarios) {
-            val r = PreCallRisk.score(c.number, c.hidden, c.inContacts, c.listed)
+            val r = PreCallRisk.score(c.number, c.hidden, c.inContacts, c.listed, c.flag)
             val ok = r.score == c.expectedScore && r.level == c.expectedLevel
             if (ok) correct++
             rows += "| ${c.id} | ${c.profile} | ${c.number?.ifEmpty { "(empty)" } ?: "(hidden)"} | " +
@@ -74,7 +79,7 @@ class PreCallRiskTest {
                 hotlineRows.joinToString("\n") + "\n"
         )
         for (c in scenarios) {
-            val r = PreCallRisk.score(c.number, c.hidden, c.inContacts, c.listed)
+            val r = PreCallRisk.score(c.number, c.hidden, c.inContacts, c.listed, c.flag)
             assertEquals(c.id, c.expectedScore, r.score)
             assertEquals(c.id, c.expectedLevel, r.level)
         }

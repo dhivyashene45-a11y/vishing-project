@@ -87,3 +87,28 @@ function formStart(string $action, string $what, array $hidden = [], string $cla
     foreach ($hidden as $k => $v) $h .= '<input type="hidden" name="' . e($k) . '" value="' . e($v) . '">';
     return '<form method="POST" action="' . e($action) . '" class="' . e($class) . '">' . $h;
 }
+
+/**
+ * "Block number" form for the call and case pages. Posts to blocklist.php, which records it in the
+ * audit trail and (with a case) in the case's chain of custody, then comes back to this page.
+ */
+function blockNumberForm(array $numbers, array $caseIds, string $backPage, string $backId): string {
+    $numbers = array_values(array_unique(array_filter($numbers, fn($n) => is_string($n) && preg_match('/\d{3,}/', $n))));
+    if (!$numbers) return '';
+    $input = 'bg-[#0d111c] border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200';
+    $numberField = count($numbers) === 1
+        ? '<input type="hidden" name="number" value="' . e($numbers[0]) . '"><span class="font-mono text-sm text-slate-200">' . e($numbers[0]) . '</span>'
+        : '<select name="number" class="' . $input . '">' . implode('', array_map(fn($n) => '<option>' . e($n) . '</option>', $numbers)) . '</select>';
+    $caseField = '<select name="case_id" class="' . $input . '"><option value="">No case</option>'
+        . implode('', array_map(fn($c) => '<option ' . ($c === $backId ? 'selected' : '') . '>' . e($c) . '</option>', array_unique($caseIds)))
+        . '</select>';
+    return formStart('blocklist.php', 'block', ['back_page' => $backPage, 'back_id' => $backId], 'flex flex-wrap gap-2 items-center')
+        . $numberField
+        . '<input name="reason" required minlength="3" maxlength="200" placeholder="Reason (required)" class="' . $input . ' w-64">'
+        . $caseField
+        . '<input type="date" name="review_date" min="' . date('Y-m-d') . '" title="Review date (optional)" class="' . $input . '">'
+        . button('Block number', 'fa-ban', 'warn') . '</form>'
+        . '<p class="text-xs text-slate-500 mt-2">Blocked numbers are rejected on app users&#39; phones before they ring. '
+        . 'See <a class="text-indigo-400 hover:underline" href="blocklist.php">Blocklist</a>.</p>';
+}
+

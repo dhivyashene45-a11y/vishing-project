@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/call_report.dart';
 import '../services/call_log_service.dart';
+import '../services/scam_list.dart';
 import '../theme/app_theme.dart';
 import '../utils/myt_time.dart';
 import 'forensic_report_screen.dart';
@@ -201,6 +202,20 @@ class _CallHistoryScreenState extends State<CallHistoryScreen> {
                                           fontSize: 12,
                                         ),
                                       ),
+                                      if ((data['terminationReason'] ?? '')
+                                          .toString()
+                                          .startsWith('Blocked: flagged by investigator')) ...[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          (data['terminationReason'] as String)
+                                              .split(' - ')
+                                              .first,
+                                          style: const TextStyle(
+                                              color: AppTheme.danger,
+                                              fontSize: 12),
+                                        ),
+                                        _AllowNumberButton(number: number),
+                                      ],
                                       const SizedBox(height: 2),
                                       Text(
                                         formattedTime,
@@ -240,6 +255,62 @@ class _CallHistoryScreenState extends State<CallHistoryScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// "Allow this number": overrides the investigator blocklist on this phone only.
+class _AllowNumberButton extends StatefulWidget {
+  final String number;
+  const _AllowNumberButton({required this.number});
+
+  @override
+  State<_AllowNumberButton> createState() => _AllowNumberButtonState();
+}
+
+class _AllowNumberButtonState extends State<_AllowNumberButton> {
+  bool? _allowed;
+
+  @override
+  void initState() {
+    super.initState();
+    ScamList.isAllowed(widget.number).then((v) {
+      if (mounted) setState(() => _allowed = v);
+    });
+  }
+
+  Future<void> _allow() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Allow this number?'),
+        content: Text('${widget.number} was flagged by an investigator. If you allow it, '
+            'its calls will ring on this phone again (with a HIGH risk warning).'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Allow')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await ScamList.allow(widget.number);
+    if (mounted) setState(() => _allowed = true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_allowed == null) return const SizedBox.shrink();
+    if (_allowed!) {
+      return const Text('Allowed on this phone',
+          style: TextStyle(color: AppTheme.textMuted, fontSize: 11));
+    }
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton(
+        style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 28)),
+        onPressed: _allow,
+        child: const Text('Allow this number', style: TextStyle(fontSize: 12)),
       ),
     );
   }

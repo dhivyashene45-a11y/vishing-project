@@ -10,6 +10,7 @@ package com.example.vishing_shield
  *   unusual Malaysian length or format     +10
  *   not in your contacts                   +15  (a hidden number cannot be matched either)
  *   number you blocked or reported         +45
+ *   number on the investigator blocklist   +60  (always High; the call is rejected unless you allowed it)
  * High >= 60, Medium 30-59, Low < 30.
  */
 object PreCallRisk {
@@ -18,10 +19,14 @@ object PreCallRisk {
     const val UNUSUAL = 10
     const val NOT_IN_CONTACTS = 15
     const val LISTED = 45
+    const val FLAGGED = 60
     const val HIGH = 60
     const val MEDIUM = 30
 
     enum class Listed { NONE, BLOCKED, REPORTED }
+
+    /** Investigator blocklist: not on it, on it, or on it but allowed by this user on this phone. */
+    enum class Flag { NONE, FLAGGED, ALLOWED }
 
     data class Result(val score: Int, val level: String, val reasons: List<String>) {
         fun toMap(): Map<String, Any> =
@@ -32,7 +37,8 @@ object PreCallRisk {
      * number: the caller ID as Android gives it, or null/blank when hidden.
      * inContacts: true/false, or null when the contacts could not be checked (no permission).
      */
-    fun score(number: String?, hidden: Boolean, inContacts: Boolean?, listed: Listed): Result {
+    fun score(number: String?, hidden: Boolean, inContacts: Boolean?, listed: Listed,
+              flag: Flag = Flag.NONE): Result {
         var points = 0
         val reasons = mutableListOf<String>()
         fun add(p: Int, reason: String) {
@@ -55,6 +61,11 @@ object PreCallRisk {
                 false -> add(NOT_IN_CONTACTS, "Not in your contacts.")
                 null -> reasons.add("Your contacts were not checked (no permission).")
                 true -> {}
+            }
+            when (flag) {
+                Flag.FLAGGED -> add(FLAGGED, "Flagged by investigator.")
+                Flag.ALLOWED -> add(FLAGGED, "Flagged by investigator (you allowed this number).")
+                Flag.NONE -> {}
             }
             when (listed) {
                 Listed.BLOCKED -> add(LISTED, "You blocked this number.")

@@ -26,6 +26,8 @@ from ...core.timeutil import to_utc, utc_iso, utc_now
 from ...models.wav2vec2_model import BACKEND_DIR, get_shared_detector
 from ...services import forensics as fx
 from ...services import investigator_cache
+from ...services import phone_numbers as pn
+from ...services import scam_numbers
 from ...services import mailer
 from ...services.call_logs import to_row, user_call_logs
 
@@ -499,6 +501,73 @@ def consent(uid: str, user: dict = Depends(current_investigator)):
         raise HTTPException(status_code=404, detail="No consent record for this user.")
     fx.audit(db, user, "view consent", target=uid)
     return fx.consent_history(db, uid)
+
+
+# --------------------------------------------------------------------------- blocklist
+class BlockRequest(BaseModel):
+    number: str = Field(min_length=3, max_length=40)
+    reason: str = Field(min_length=3, max_length=200)
+    case_id: str = Field(default="", max_length=40, pattern=r"^[A-Za-z0-9-]*$")
+    review_date: str = Field(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+
+
+class UnblockRequest(BaseModel):
+    reason: str = Field(default="", max_length=200)
+
+
+def _blocked_number(raw: str) -> str:
+    number = pn.normalize(raw)
+    if number is None:
+        raise HTTPException(status_code=400, detail="This is not a valid phone number.")
+    return number
+
+
+@router.get("/investigator/blocklist")
+def blocklist(user: dict = Depends(current_investigator)):
+    db = get_db()
+    rows = scam_numbers.active(db)
+    fx.audit(db, user, "view blocklist", detail=f"{len(rows)} numbers")
+    return rows
+
+
+@router.post("/investigator/blocklist")
+def block_number(body: BlockRequest, user: dict = Depends(current_investigator)):
+    """Block a number for every app user. Recorded in the audit trail and, with a case, its custody log."""
+    db = get_db()
+    number = _blocked_number(body.number)
+    case_id = body.case_id.strip().upper()
+    if case_id:
+        _case_access(db, user, case_id)
+    if scam_numbers.entry(db, number):
+        raise HTTPException(status_code=409, detail="This number is already on the blocklist.")
+    review = body.review_date or None
+    if review:
+        try:
+            datetime.strptime(review, "%Y-%m-%d")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="The review date is not a valid date.")
+    row = scam_numbers.block(db, number, body.reason.strip(), user, case_id, review or "")
+    detail = f"reason: {body.reason.strip()}" + (f"; review {review}" if review else "")
+    fx.audit(db, user, "number blocked", target=number, detail=detail + (f"; case {case_id}" if case_id else ""))
+    if case_id:
+        fx.custody(db, case_id, user, "number blocked", detail=f"{number}; {detail}")
+    return row
+
+
+@router.post("/investigator/blocklist/{number}/unblock")
+def unblock_number(number: str, body: UnblockRequest | None = None, user: dict = Depends(current_investigator)):
+    db = get_db()
+    number = _blocked_number(number)
+    reason = (body.reason.strip() if body else "")
+    old = scam_numbers.unblock(db, number, user, reason)
+    if old is None:
+        raise HTTPException(status_code=404, detail="This number is not on the blocklist.")
+    detail = f"reason: {reason}" if reason else "no reason given"
+    case_id = old.get("caseId")
+    fx.audit(db, user, "number unblocked", target=number, detail=detail + (f"; case {case_id}" if case_id else ""))
+    if case_id and fx.get_case(db, case_id):
+        fx.custody(db, case_id, user, "number unblocked", detail=f"{number}; {detail}")
+    return {"number": number, "active": False}
 
 
 # --------------------------------------------------------------------------- model

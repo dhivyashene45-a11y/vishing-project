@@ -45,7 +45,8 @@ class CallReport {
     final reason = text(log['terminationReason']);
     final score = log['confidenceScore'];
     final analyses = log['analysesCount'];
-    final blocked = reason.toLowerCase().contains('blacklist');
+    final blocked = reason.toLowerCase().contains('blacklist') ||
+        reason.toLowerCase().startsWith('blocked:');
 
     String verdict;
     var scored = true;

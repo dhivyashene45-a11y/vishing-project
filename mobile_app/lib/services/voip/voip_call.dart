@@ -270,6 +270,18 @@ class VoipCall extends ChangeNotifier {
     }
   }
 
+  /// An incoming call refused without ringing (caller on the investigator blocklist).
+  static Future<void> refuse(String callId) async {
+    try {
+      await _calls.doc(callId).update({
+        'status': 'declined',
+        'endedAt': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      debugPrint('[VS] refuse call $callId: $e');
+    }
+  }
+
   Future<void> decline() async {
     try {
       await _calls.doc(callId).update({

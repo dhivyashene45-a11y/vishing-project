@@ -107,12 +107,19 @@ class VishingCallScreeningService : CallScreeningService() {
             prefs.getStringSet(BLOCKED_KEY, emptySet()) ?: emptySet(),
             prefs.getStringSet(REPORTED_KEY, emptySet()) ?: emptySet()
         )
+        // Investigator blocklist, synced by the app (ScamList) into Flutter's shared_preferences.
+        val flaggedCase = if (hidden) null else flaggedEntry(rawIncomingNumber)
+        val flag = when {
+            flaggedCase == null -> PreCallRisk.Flag.NONE
+            userAllowed(rawIncomingNumber) -> PreCallRisk.Flag.ALLOWED
+            else -> PreCallRisk.Flag.FLAGGED
+        }
         val risk = PreCallRisk.score(
             if (hidden) null else rawIncomingNumber, hidden,
-            if (hidden) false else if (contactsReadable) isSavedContact else null, listed
+            if (hidden) false else if (contactsReadable) isSavedContact else null, listed, flag
         )
         saveRiskForThisCall(prefs, rawIncomingNumber, risk)
-        Log.i(TAG, "pre-call risk ${risk.level} (${risk.score}) hidden=$hidden listed=$listed reasons=${risk.reasons}")
+        Log.i(TAG, "pre-call risk ${risk.level} (${risk.score}) hidden=$hidden listed=$listed flag=$flag reasons=${risk.reasons}")
 
         // Only numbers the user blocked are rejected. Never reject on the score alone.
         if (listed == PreCallRisk.Listed.BLOCKED) {
@@ -121,7 +128,7 @@ class VishingCallScreeningService : CallScreeningService() {
                 .setSkipCallLog(false)
                 .setSkipNotification(true)
             respondToCall(callDetails, responseBuilder.build())
-            showBlockedNotification(rawIncomingNumber)
+            showBlockedNotification(rawIncomingNumber, "Caller ($rawIncomingNumber) blocked: you blocked this number.", false)
             logCallToFirestoreDirect(
                 phoneNumber = rawIncomingNumber,
                 contactName = resolvedContactName ?: "Unknown Caller",
@@ -133,9 +140,31 @@ class VishingCallScreeningService : CallScreeningService() {
             return
         }
 
+        // On the investigator blocklist: rejected before it rings, unless this user allowed the number.
+        if (flag == PreCallRisk.Flag.FLAGGED) {
+            val reason = "Blocked: flagged by investigator" + (flaggedCase?.let { if (it.isNotEmpty()) " ($it)" else "" } ?: "")
+            responseBuilder.setDisallowCall(true)
+                .setRejectCall(true)
+                .setSkipCallLog(false)
+                .setSkipNotification(true)
+            respondToCall(callDetails, responseBuilder.build())
+            Log.i(TAG, "pre-call: call rejected, $reason")
+            showBlockedNotification(rawIncomingNumber, "$rawIncomingNumber - $reason.", true)
+            logCallToFirestoreDirect(
+                phoneNumber = rawIncomingNumber,
+                contactName = resolvedContactName ?: "Unknown Caller",
+                status = "High",
+                confidence = 0.0,
+                reason = reason,
+                preCallRisk = risk.toMap()
+            )
+            return
+        }
+
         // "Silence high-risk calls" (Settings, default off): the phone does not ring, the call is
-        // not rejected and still shows as a missed call.
-        val silence = risk.level == "high" && silenceHighRisk() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        // not rejected and still shows as a missed call. Never for a number the user allowed.
+        val silence = risk.level == "high" && flag != PreCallRisk.Flag.ALLOWED &&
+            silenceHighRisk() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
         responseBuilder.setDisallowCall(false)
             .setRejectCall(false)
             .setSkipCallLog(false)
@@ -155,6 +184,32 @@ class VishingCallScreeningService : CallScreeningService() {
             )
         }
     }
+
+    /** Case ID ("" if none) when the number is on the investigator blocklist, else null. */
+    private fun flaggedEntry(number: String): String? {
+        val json = flutterPrefs().getString("flutter.scam_numbers", null) ?: return null
+        return try {
+            val list = JSONArray(json)
+            (0 until list.length()).map { list.getJSONObject(it) }
+                .firstOrNull { PreCallRisk.sameNumber(it.optString("number"), number) }
+                ?.let { if (it.isNull("caseId")) "" else it.optString("caseId") }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** "Allow this number" (call history or notification): overrides the blocklist on this phone. */
+    private fun userAllowed(number: String): Boolean {
+        val json = flutterPrefs().getString("flutter.scam_allowed", null) ?: return false
+        return try {
+            val list = JSONArray(json)
+            (0 until list.length()).any { PreCallRisk.sameNumber(list.getString(it), number) }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun flutterPrefs() = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
 
     /** Flutter's shared_preferences file: the Settings switch "Silence high-risk calls". */
     private fun silenceHighRisk(): Boolean =
@@ -181,7 +236,8 @@ class VishingCallScreeningService : CallScreeningService() {
         }
         val title = "Caller risk: ${risk.level.uppercase()} (${risk.score}/100)" + if (silenced) " - silenced" else ""
         val text = (number ?: "Hidden number") + ": " +
-            (risk.reasons.joinToString(" ").ifEmpty { "No warning signs." })
+            (risk.reasons.joinToString(" ").ifEmpty { "No warning signs." }) +
+            "\nVoice check runs on Vishing Shield calls."
         val builder = NotificationCompat.Builder(this, RISK_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_shield)
             .setContentTitle(title)
@@ -242,7 +298,7 @@ class VishingCallScreeningService : CallScreeningService() {
         }
     }
 
-    private fun showBlockedNotification(phoneNumber: String) {
+    private fun showBlockedNotification(phoneNumber: String, text: String, investigatorFlag: Boolean) {
         val channelId = "spam_calls_channel"
         val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
@@ -268,17 +324,19 @@ class VishingCallScreeningService : CallScreeningService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(this, channelId)
+        val builder = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_stat_shield)
-            .setContentTitle("🚨 BLOCKED CALL ALERT")
-            .setContentText("Caller ($phoneNumber) blocked via user blacklist. Tap to view report.")
+            .setContentTitle("Call blocked")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setColor(ContextCompat.getColor(this, R.color.vs_purple))
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
-            .build()
-
-        notificationManager.notify(999, notification)
+        if (investigatorFlag) {
+            builder.addAction(0, "Allow this number", actionIntent(PreCallActionReceiver.ALLOW, phoneNumber))
+        }
+        notificationManager.notify(999, builder.build())
     }
 
     private fun logCallToFirestoreDirect(

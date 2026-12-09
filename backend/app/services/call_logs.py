@@ -37,8 +37,8 @@ def to_row(log: dict) -> dict:
     score = float(score) if isinstance(score, (int, float)) else None
     if "audioAnalysis" in log:
         verdict, score = "SIMULATED", None          # old test code wrote a fixed 0.91 score
-    elif "blacklist" in reason.lower():
-        verdict, score = "BLOCKED", None            # blocked by number; the voice was not analysed
+    elif "blacklist" in reason.lower() or reason.lower().startswith("blocked:"):
+        verdict, score = "BLOCKED", None            # blocked by number (user or investigator list); not analysed
     elif log.get("status") == "No speech":
         verdict, score = "NO SPEECH", None
     elif log.get("status") == "Not analysed":

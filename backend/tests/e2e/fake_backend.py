@@ -61,7 +61,9 @@ db.store["investigator_decisions"]["tess"] = {"status": "accepted", "decidedBy":
                                               "decidedAt": datetime.now(timezone.utc) + timedelta(seconds=1)}  # after the consent
 
 fb.decode_token = lambda t: {"uid": t[5:], "email": USERS[t[5:]], "email_verified": True}
-for mod in (main, inv, sharing):
+# Every module that imported get_db uses the in-memory database: never the real Firestore.
+for mod in [main, *[m for name, m in list(sys.modules.items())
+                    if name.startswith("app.") and hasattr(m, "get_db")]]:
     mod.get_db = lambda: db
 inv._account = lambda u: (USERS.get(u), u in USERS)
 otp.run_in_transaction = lambda _db, work: work(_db.transaction())

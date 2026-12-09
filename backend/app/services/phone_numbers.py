@@ -85,12 +85,14 @@ def report_count(db, number: str) -> int:
     return sum(1 for _ in db.collection("number_reports").document(number).collection("by").stream())
 
 
-def precheck(verified: bool, reports: int) -> dict:
-    """Server part of the pre-call risk. The phone adds 'not in your contacts'."""
-    reasons = []
+def precheck(verified: bool, reports: int, flagged: bool = False) -> dict:
+    """Server part of the pre-call risk. The phone adds 'not in your contacts'.
+    flagged: the number is on the investigator blocklist (scam_numbers), which makes it high."""
+    reasons = ["Flagged by investigator."] if flagged else []
     if not verified:
         reasons.append("The caller's number is not verified.")
     if reports:
         reasons.append(f"Reported by {reports} other user{'s' if reports > 1 else ''}.")
-    level = "high" if reports >= 3 or (reports and not verified) else "medium" if reasons else "low"
-    return {"level": level, "reasons": reasons, "verified": verified, "reports": reports}
+    level = ("high" if flagged or reports >= 3 or (reports and not verified)
+             else "medium" if reasons else "low")
+    return {"level": level, "reasons": reasons, "verified": verified, "reports": reports, "flagged": flagged}

@@ -176,12 +176,14 @@ The median is 20.4 s. The live rule needs 20 s of good speech, so almost all of 
 ## 3. Functional test cases
 
 **Automated suites:**
-Latest run (2026-12-08), after the dashboard cache, the 1000 close code and the switch to `where(filter=...)`:
-- Backend tests (pytest): **114 of 114 passed**. This is 112 earlier tests, the quota-message test and a test that the dashboard's 30 s call-list cache is bypassed by Refresh and emptied at once when a user withdraws consent. The two window-reuse tests were removed together with window reuse.
-- Firestore security-rule checks in the emulator: **338 of 338 passed** (336 earlier plus 2 for the pre-call risk on SIM call logs).
-- Android unit tests (Kotlin JUnit, `gradlew :app:testDebugUnitTest`): **3 of 3 passed** (pre-call risk scorer, section 3b).
-- Dashboard end-to-end, `tests/e2e/dashboard_e2e.sh`: **60 of 60 checks passed** (59 earlier plus the Refresh button). It runs the real FastAPI app on in-memory Firestore, PHP's server and curl, with no real data or mail.
-- Flutter unit tests: **21 of 21 passed**. These are 14 earlier tests, the rewritten smoke test (now 2 tests), 4 tests for the error-message helper and 1 test that ending a call closes the live-check socket with code 1000.
+Latest run (2026-12-09), after the SIM pre-call risk, removing the SIM voice check and the investigator blocklist:
+- Backend tests (pytest): **120 of 120 passed** (114 earlier plus 6 blocklist tests).
+- Firestore security-rule checks in the emulator: **358 of 358 passed** (336 earlier, 2 for the pre-call risk on SIM call logs, 20 for `scam_numbers`).
+- Dashboard end-to-end, `tests/e2e/dashboard_e2e.sh`: **67 of 67 checks passed** (60 earlier plus 7 for the blocklist). Every backend module now uses the in-memory database in this test.
+- Flutter unit tests: **26 of 26 passed** (21 earlier plus 5 for the blocklist on the phone).
+- Android unit tests (Kotlin JUnit): **3 of 3 passed** (20 scenario profiles and 8 hotlines, section 3b).
+
+Before that (2026-12-08, after the dashboard cache and the 1000 close code): pytest 114/114, rules 336/336, dashboard 60/60, Flutter 21/21.
 
 Before that, after the fixes of 2026-12-08: pytest 113/113, rules 336/336, dashboard 59/59, Flutter 20/20.
 First run (2026-12-07), before the fixes: pytest 112/112, rules 336/336, dashboard 57/59 (TC18 failed), Flutter 14/15 (TC20 failed).
@@ -199,7 +201,7 @@ First run (2026-12-07), before the fixes: pytest 112/112, rules 336/336, dashboa
 | TC04 | App account: email verification code | Request code, enter it; wrong 5×; expired | Verified; locked after 5 wrong; expired refused; clear message without mail setup | Auto | **Pass** | `test_otp_flow`, `test_otp_locks_after_five_wrong_tries`, `test_otp_expires`, `test_otp_without_mail_setup` |
 | TC05 | Phone number registration | Enter number in different formats; verify by SMS; reuse on a 2nd account | Stored as E.164; verified number taken from Firebase; one number per account, no duplicates | Auto (backend + app formatter); SMS **Manual** | **Pass** (auto) / Open (SMS) | `test_normalize` (8 cases), `test_verified_number_comes_from_firebase`, `test_one_number_per_account_and_no_duplicates`, `test_unverified_only_when_allowed`; Flutter `phone_format_test` |
 | TC06 | Pre-call risk | Caller verified/unverified × 0/1/3 reports | low / medium / high as specified; reasons listed | Auto; incoming-call screen **Manual** | **Pass** (auto) / Open (screen) | `test_precheck_levels` (5 cases), `test_reports_and_precheck`, `test_caller_id_risk`, `test_lookup_by_number_only` |
-| TC06b | Pre-call risk for normal SIM calls (on the phone, no network) | 16 labelled synthetic caller profiles + 8 official hotlines as unknown callers; real SIM calls on a Samsung Galaxy A06 (Android 16) | Each profile at its expected level; no hotline High; real calls scored before ringing | Auto (Kotlin JUnit) + **Manual** (real SIM calls, 2026-12-09) | **Pass** (auto 16/16 + 8/8; phone: unknown number LOW 15, reported number HIGH 60 and silenced) / Open (hidden number: the caller's network did not withhold the number) | `PreCallRiskTest` (3 tests); phone results in section 3b |
+| TC06b | Pre-call risk for normal SIM calls (on the phone, no network) | 20 labelled synthetic caller profiles + 8 official hotlines as unknown callers; real SIM calls on a Samsung Galaxy A06 (Android 16) | Each profile at its expected level; no hotline High; real calls scored before ringing | Auto (Kotlin JUnit) + **Manual** (real SIM calls, 2026-12-09) | **Pass** (auto 20/20 + 8/8; phone: unknown number LOW 15, reported number HIGH 60 and silenced) / Open (hidden number: the caller's network did not withhold the number) | `PreCallRiskTest` (3 tests); phone results in section 3b |
 | TC07 | VoIP call set-up | Ask for an Agora token as participant / outsider / signed out | Token only for the two participants; sign-in needed; clear message if Agora is not set up | Auto; real call between 2 phones **Manual** | **Pass** (auto) / Open (call) | `test_token_contents`, `test_token_only_for_participants`, `test_token_needs_sign_in`, `test_token_without_agora_setup` |
 | TC08 | Live verdict over WebSocket | Stream call audio in 2 s chunks | Sign-in and participation checked; silence not scored; updates every 2 s; "Uncertain" until 20 s, then Human/AI likely; survives reconnect | Auto (tests + real-time latency run with the real model) | **Pass** | `test_voip_websocket_needs_sign_in`, `test_voip_websocket_only_for_people_in_the_call`, `test_voip_websocket_scores_and_survives_reconnect`, `test_voip_does_not_score_silence`, `test_call_verdict` (3); latency run: 8/8 calls gave the right verdict at 20 s |
 | TC09 | AI alert | AI call; real call with one AI-like stretch; poor audio | Alert once, after ≥ 20 s good speech and call median ≥ threshold; no alert from one stretch; poor audio not used; no alert on the speaker channel | Auto; on-phone banner/vibration **Manual** | **Pass** (auto) / Open (phone UI) | `test_alert_needs_20_s_of_good_speech_and_the_call_median`, `test_one_ai_like_stretch_does_not_alert`, `test_poor_audio_is_not_evidence`, `test_alerts_only_when_calibrated` (3) |
@@ -214,6 +216,7 @@ First run (2026-12-07), before the fixes: pytest 112/112, rules 336/336, dashboa
 | TC18 | Quota error message | Firestore daily quota used up (RESOURCE_EXHAUSTED, simulated in the test backend) | Dashboard and app say the database quota is used up and to try later | Auto (pytest + e2e + Flutter) | **Pass** (was Fail on 2026-12-07) | Backend: Firestore RESOURCE_EXHAUSTED → HTTP 503 `{"detail": "Daily database quota reached, try again later"}`; the live-check socket closes with 1013 and the same text (`test_quota_reached_gives_503_and_a_clear_message`). Dashboard shows "Daily database quota reached, try again later" and works again after the quota resets (e2e TC18, 3 checks; `data/chapter4/e2e/quota_evidence.txt`). App: shows the backend's message for every API call, "Voice check stopped: …" during a call, and the same message when its own Firestore reads hit the quota (Flutter `api_error_test`, 4 tests). |
 | TC19 | Access control (Firestore rules, API) | Read/write each collection as owner, other user, investigator, signed-out, unverified copy | Only allowed combinations succeed | Auto (emulator + pytest) | **Pass** | `rules_run.txt` 336/336; `test_only_investigators` (3), `test_unverified_email_cannot_claim_old_logs`, `test_unverified_account_cannot_share_someone_elses_logs` |
 | TC20 | App start (widget smoke test) | `flutter test` | App builds and shows its login screen | Auto | **Pass** (was Fail on 2026-12-07: outdated test) | `widget_test.dart` rewritten for the current app: it starts on the login screen ("Vishing Shield", Email Address, Password, Login, Sign Up), and Login with empty fields says "Please enter your email and password." without contacting Firebase (2 tests). |
+| TC21 | Investigator blocklist | Block a number from a case page (reason, case, review date); list; app download; unblock; flagged number before an in-app call; phone matching and "Allow this number" | Listed with all fields; phones get number + case ID only (no reason); audit trail and case custody log record block and unblock; listed number HIGH ("Flagged by investigator"); allowed number not matched | Auto (pytest + dashboard e2e + Flutter + Kotlin + rules); phone rejection **Manual** | **Pass** (auto) / Open (phones) | `test_blocklist.py` (6 tests); e2e TC21 (7 checks); Flutter `scam_list_test` (5); `PreCallRiskTest` S17-S20; rules: clients cannot read or write `scam_numbers` (20 checks) |
 
 ### Must be tested by hand (phones, SMS, Agora, real mail)
 
@@ -240,6 +243,7 @@ First run (2026-12-07), before the fixes: pytest 112/112, rules 336/336, dashboa
 | Unusual length or format for a Malaysian number | +10 |
 | Not in your contacts (a hidden number cannot be matched either) | +15 |
 | A number you blocked or reported (kept on the phone) | +45 |
+| A number on the investigator blocklist (added 2026-12-09; rejected unless the user allowed it) | +60 |
 
 High is 60 or more, Medium 30-59, Low under 30. A high-priority notification shows the level, score and reasons while the phone rings, with Block and Report buttons. The level and reasons are saved as `preCallRisk` in the call log. The setting "Silence high-risk calls" (off by default) silences a High call and logs it; it never rejects. Only numbers the user blocked are rejected.
 
@@ -263,8 +267,12 @@ The numbers below are synthetic placeholders. The UK +44 7700 900xxx and US +1 2
 | S14 | Contacts not checked, foreign number | +44 7700 900014 | low | low (10) | Pass | Foreign number (not a Malaysian +60 number). Your contacts were not checked (no permission). |
 | S15 | Unknown foreign number via 00 prefix | 0044 7700 900015 | low | low (25) | Pass | Foreign number (not a Malaysian +60 number). Not in your contacts. |
 | S16 | Hidden caller ID shown as empty string | (empty) | medium | medium (40) | Pass | Hidden or withheld number. A hidden number cannot be matched to your contacts. |
+| S17 | Unknown number on the investigator blocklist (rejected) | 012-000 0017 | high | high (75) | Pass | Not in your contacts. Flagged by investigator. |
+| S18 | Blocklisted number the user allowed (rings, warned) | 012-000 0018 | high | high (75) | Pass | Not in your contacts. Flagged by investigator (you allowed this number). |
+| S19 | Saved contact on the investigator blocklist | 012-000 0019 | high | high (60) | Pass | Flagged by investigator. |
+| S20 | Foreign number on the investigator blocklist | +44 7700 900020 | high | high (85) | Pass | Foreign number (not a Malaysian +60 number). Not in your contacts. Flagged by investigator. |
 
-Scenario profiles: 16 of 16 at the expected level.
+Scenario profiles: 20 of 20 at the expected level.
 
 | Hotline (as an unknown caller) | Number | Got (score) | Not High | Reasons |
 |---|---|---|---|---|
