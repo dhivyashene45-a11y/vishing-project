@@ -26,6 +26,15 @@ void main() {
     expect(ScamList.match(list, allowed, '+447700900123'), isNotNull);
   });
 
+  test("an entry that is the phone's own number is never applied", () {
+    final list = ScamList.parse(json);
+    expect(ScamList.match(list, {}, '012-345 6789', own: '+60 12-345 6789'), isNull);
+    expect(ScamList.match(list, {}, '+447700900123', own: '0123456789'), isNotNull);
+    expect(ScamList.withoutOwn(list, '0123456789').map((e) => e.number), ['+447700900123']);
+    expect(ScamList.withoutOwn(list, null).length, 2);
+    expect(ScamList.withoutOwn(list, 'Unknown').length, 2);
+  });
+
   test('call history text names the case', () {
     final list = ScamList.parse(json);
     expect(list[0].blockedReason, 'Blocked: flagged by investigator (VS-2026-0001)');

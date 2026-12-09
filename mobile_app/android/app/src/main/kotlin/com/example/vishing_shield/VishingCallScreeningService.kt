@@ -16,6 +16,7 @@ import android.telecom.TelecomManager
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.google.firebase.Firebase
@@ -35,7 +36,39 @@ class VishingCallScreeningService : CallScreeningService() {
         const val RISK_NOTIFICATION_ID = 997    // 998: voice-check alert, 999: blocked call
     }
 
+    /**
+     * Fails open: whatever goes wrong while screening (an exception, or an Error such as a class
+     * that cannot load), it is logged with [VS] and the call rings normally. The app never crashes
+     * here, and a call is never blocked because of a bug.
+     */
     override fun onScreenCall(callDetails: Call.Details) {
+        val responded = AtomicBoolean(false)
+        try {
+            screen(callDetails, responded)
+        } catch (t: Throwable) {
+            Log.e(TAG, "[VS] screening failed, call allowed through: $t", t)
+            if (!responded.get()) {
+                try {
+                    respondToCall(callDetails, CallResponse.Builder()
+                        .setDisallowCall(false)
+                        .setRejectCall(false)
+                        .setSkipCallLog(false)
+                        .setSkipNotification(false)
+                        .build())
+                } catch (t2: Throwable) {
+                    Log.e(TAG, "[VS] could not answer the screening request: $t2")
+                }
+            }
+        }
+    }
+
+    /** Answers Android once; after that a failure (notification, log) must not answer again. */
+    private fun respond(details: Call.Details, response: CallResponse, responded: AtomicBoolean) {
+        respondToCall(details, response)
+        responded.set(true)
+    }
+
+    private fun screen(callDetails: Call.Details, responded: AtomicBoolean) {
         try {
             FirebaseApp.initializeApp(this)
         } catch (_: Exception) {}
@@ -97,7 +130,7 @@ class VishingCallScreeningService : CallScreeningService() {
                 reason = "Outgoing call: not analysed."
             )
             responseBuilder.setDisallowCall(false)
-            respondToCall(callDetails, responseBuilder.build())
+            respond(callDetails, responseBuilder.build(), responded)
             return
         }
 
@@ -127,7 +160,7 @@ class VishingCallScreeningService : CallScreeningService() {
                 .setRejectCall(true)
                 .setSkipCallLog(false)
                 .setSkipNotification(true)
-            respondToCall(callDetails, responseBuilder.build())
+            respond(callDetails, responseBuilder.build(), responded)
             showBlockedNotification(rawIncomingNumber, "Caller ($rawIncomingNumber) blocked: you blocked this number.", false)
             logCallToFirestoreDirect(
                 phoneNumber = rawIncomingNumber,
@@ -147,7 +180,7 @@ class VishingCallScreeningService : CallScreeningService() {
                 .setRejectCall(true)
                 .setSkipCallLog(false)
                 .setSkipNotification(true)
-            respondToCall(callDetails, responseBuilder.build())
+            respond(callDetails, responseBuilder.build(), responded)
             Log.i(TAG, "pre-call: call rejected, $reason")
             showBlockedNotification(rawIncomingNumber, "$rawIncomingNumber - $reason.", true)
             logCallToFirestoreDirect(
@@ -170,7 +203,7 @@ class VishingCallScreeningService : CallScreeningService() {
             .setSkipCallLog(false)
             .setSkipNotification(false)
         if (silence) responseBuilder.setSilenceCall(true)
-        respondToCall(callDetails, responseBuilder.build())
+        respond(callDetails, responseBuilder.build(), responded)
 
         showRiskNotification(if (hidden) null else rawIncomingNumber, risk, silence)
         if (silence) {
@@ -197,15 +230,32 @@ class VishingCallScreeningService : CallScreeningService() {
         }
         return try {
             val list = JSONArray(json)
-            val hit = (0 until list.length()).map { list.getJSONObject(it) }
-                .firstOrNull { PreCallRisk.sameNumber(it.optString("number"), number) }
+            val own = ownNumbers()
+            val entries = (0 until list.length()).map { list.getJSONObject(it) }
+            // Never apply an entry that is this phone's own number (it would block the user's own line).
+            val hit = entries.firstOrNull { e ->
+                val n = e.optString("number")
+                PreCallRisk.sameNumber(n, number) && own.none { PreCallRisk.sameNumber(it, n) }
+            }
+            val ownSkipped = own.isNotEmpty() && entries.any { PreCallRisk.sameNumber(it.optString("number"), number) } && hit == null
             Log.i(TAG, "blocklist: ${list.length()} numbers (synced: $synced); caller $number = " +
-                "${PreCallRisk.toE164(number)}; on the list: ${hit != null}")
+                "${PreCallRisk.toE164(number)}; on the list: ${hit != null}" +
+                if (ownSkipped) " (entry is this phone's own number, ignored)" else "")
             hit?.let { if (it.isNull("caseId")) "" else it.optString("caseId") }
         } catch (e: Exception) {
             Log.w(TAG, "blocklist could not be read: $e")
             null
         }
+    }
+
+    /** This phone's own number(s): saved by the app (ScamList, from the server) and the Firebase account. */
+    private fun ownNumbers(): List<String> {
+        val own = mutableListOf<String>()
+        flutterPrefs().getString("flutter.own_number", null)?.let { if (it.isNotBlank()) own.add(it) }
+        try {
+            FirebaseAuth.getInstance().currentUser?.phoneNumber?.let { if (it.isNotBlank()) own.add(it) }
+        } catch (_: Exception) {}
+        return own
     }
 
     /** "Allow this number" (call history or notification): overrides the blocklist on this phone. */

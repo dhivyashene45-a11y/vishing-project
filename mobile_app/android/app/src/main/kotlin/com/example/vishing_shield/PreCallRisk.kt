@@ -96,21 +96,37 @@ object PreCallRisk {
         else -> clean                       // no prefix: short codes, 1-300/1-800 numbers
     }
 
-    private val MOBILE_OR_TOLL_FREE = Regex("^1\\d{8,9}$")    // 01x-xxx xxxx(x), 1-300/1-800/1-700
-    private val FIXED_LINE = Regex("^[3-9]\\d{7,8}$")          // 03-xxxx xxxx, 04-xxx xxxx, 082-xxx xxx
-    private val TOLL_FREE_NO_PREFIX = Regex("^1[378]00\\d{6}$")
-    private val SHORT_CODE = Regex("^\\d{3,6}$")              // 999, 997, operator and bank short codes
+    // No Regex in this object. A Regex is compiled when the class loads, and Android's ICU
+    // engine rejects some patterns the JVM accepts: "(?U)[\s\-().]" passed every unit test on the
+    // laptop and crashed the screening service on a real call. Plain character checks behave the
+    // same on both; androidTest/PreCallRiskDeviceTest runs the format table on the phone.
+
+    /** ASCII digits only (Char.isDigit would also accept Arabic-Indic and other digits). */
+    private fun asciiDigits(s: String) = s.isNotEmpty() && s.all { it in '0'..'9' }
 
     fun validMalaysian(clean: String, national: String): Boolean {
         val hasPrefix = clean.startsWith("+") || clean.startsWith("0") || clean.startsWith("60")
         if (!hasPrefix) {
-            return SHORT_CODE.matches(clean) || TOLL_FREE_NO_PREFIX.matches(clean)
+            // 999, 997, operator and bank short codes; 1-300/1-700/1-800 written without a prefix
+            val shortCode = clean.length in 3..6 && asciiDigits(clean)
+            val tollFree = clean.length == 10 && asciiDigits(clean) &&
+                clean[0] == '1' && clean[1] in "378" && clean.startsWith("00", 2)
+            return shortCode || tollFree
         }
-        return MOBILE_OR_TOLL_FREE.matches(national) || FIXED_LINE.matches(national)
+        if (!asciiDigits(national)) return false
+        val mobileOrTollFree = national[0] == '1' && national.length in 9..10  // 01x-xxx xxxx(x)
+        val fixedLine = national[0] in '3'..'9' && national.length in 8..9     // 03-xxxx xxxx, 082-xxx xxx
+        return mobileOrTollFree || fixedLine
     }
 
-    private val SEPARATORS = Regex("(?U)[\\s\\-().]")      // (?U): also no-break spaces, as in Dart/Python
-    private val E164 = Regex("^\\+[1-9][0-9]{7,14}$")
+    /** Separators people write in numbers: any space (no-break spaces too, as in Dart/Python), - ( ) . */
+    private fun isSeparator(c: Char) =
+        c == '-' || c == '(' || c == ')' || c == '.' ||
+            Character.isWhitespace(c) || Character.isSpaceChar(c) || c == '\u0085'
+
+    /** "+", then 8 to 15 ASCII digits, the first not 0. */
+    private fun isE164(s: String) =
+        s.length in 9..16 && s[0] == '+' && s[1] in '1'..'9' && asciiDigits(s.substring(1))
 
     /**
      * The number in E.164 (+60...), or null if it cannot be a phone number. The one shared rule:
@@ -118,14 +134,14 @@ object PreCallRisk {
      * (backend/app/services/phone_numbers.py); all three are tested on mobile_app/test/phone_formats.txt.
      */
     fun toE164(raw: String?, defaultCountry: String = "60"): String? {
-        var s = (raw ?: "").replace(SEPARATORS, "")
+        var s = (raw ?: "").filterNot(::isSeparator)
         s = when {
             s.startsWith("00") -> "+" + s.substring(2)
             s.startsWith("0") -> "+" + defaultCountry + s.substring(1)
             s.startsWith(defaultCountry) && !s.startsWith("+") -> "+$s"
             else -> s
         }
-        return if (E164.matches(s)) s else null
+        return if (isE164(s)) s else null
     }
 
     /**

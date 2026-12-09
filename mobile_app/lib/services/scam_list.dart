@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
 import '../utils/phone_format.dart';
 import 'api_error.dart';
+import 'phone_service.dart';
 import 'voip/voip_api.dart';
 
 /// One number on the investigator blocklist (as the phone gets it: no reason, no investigator).
@@ -31,9 +32,11 @@ class FlaggedNumber {
 /// FlutterSharedPreferences ("flutter." prefix) to reject SIM calls before they ring:
 ///   scam_numbers   [{"number": "+60...", "caseId": "VS-2026-0001"}]
 ///   scam_allowed   ["+60..."]   numbers this user chose to allow anyway (this phone only)
+///   own_number     "+60..."     this phone's own number: an entry matching it is never applied
 class ScamList {
   static const listKey = 'scam_numbers';
   static const allowedKey = 'scam_allowed';
+  static const ownKey = 'own_number';
   static const syncedKey = 'scam_numbers_synced_at';
   static const syncEvery = Duration(hours: 24);
 
@@ -64,11 +67,20 @@ class ScamList {
     }
   }
 
-  /// The blocklist entry for [number], unless this user allowed it. Formats do not matter.
+  /// The list without entries that are the phone's own number ([own]: null or blank = unknown).
+  static List<FlaggedNumber> withoutOwn(List<FlaggedNumber> list, String? own) {
+    final o = own == null ? null : normalizePhone(own);
+    if (o == null) return list;
+    return [for (final e in list) if (normalizePhone(e.number) != o) e];
+  }
+
+  /// The blocklist entry for [number], unless this user allowed it or it is the phone's own
+  /// number ([own]). Formats do not matter.
   static FlaggedNumber? match(
-      List<FlaggedNumber> list, Set<String> allowed, String number) {
+      List<FlaggedNumber> list, Set<String> allowed, String number, {String? own}) {
     final n = normalizePhone(number);
     if (n == null || allowed.any((a) => (normalizePhone(a) ?? a) == n)) return null;
+    if (own != null && normalizePhone(own) == n) return null;
     for (final e in list) {
       if (normalizePhone(e.number) == n) return e;
     }
@@ -116,11 +128,14 @@ class ScamList {
         headers: {'Authorization': 'Bearer ${await VoipApi.idToken()}'},
       ).timeout(const Duration(seconds: 15));
       final body = checkedJson(r);
-      final list = parse(jsonEncode(body['numbers'] ?? []));
+      final all = parse(jsonEncode(body['numbers'] ?? []));
+      final own = await _refreshOwnNumber(p);
+      final list = withoutOwn(all, own);
       await p.setString(listKey, jsonEncode([for (final e in list) e.toJson()]));
       await p.setInt(syncedKey, DateTime.now().millisecondsSinceEpoch);
-      debugPrint('[VS] investigator blocklist synced ($why): ${list.length} numbers '
-          '${[for (final e in list) e.number]}');
+      // Only the count is logged and shown (Settings), never the numbers.
+      debugPrint('[VS] investigator blocklist synced ($why): ${list.length} numbers'
+          '${all.length == list.length ? '' : ' (own number left out)'}');
       return true;
     } catch (e) {
       debugPrint('[VS] investigator blocklist not synced ($why): $e');
@@ -128,10 +143,32 @@ class ScamList {
     }
   }
 
+  /// This phone's own number: the verified Firebase number, else the one saved on the server.
+  /// Saved for VishingCallScreeningService ("flutter.own_number"); the old value is kept on errors.
+  static Future<String?> _refreshOwnNumber(SharedPreferences p) async {
+    String? own = FirebaseAuth.instance.currentUser?.phoneNumber;
+    if (own == null || own.isEmpty) {
+      try {
+        own = (await PhoneService.mine())['number'] as String?;
+      } catch (e) {
+        debugPrint('[VS] own number not read: $e');
+        return p.getString(ownKey);
+      }
+    }
+    final n = own == null ? null : normalizePhone(own);
+    if (n == null) {
+      await p.remove(ownKey);
+    } else {
+      await p.setString(ownKey, n);
+    }
+    return n;
+  }
+
   static Future<FlaggedNumber?> lookup(String number) async {
     final p = await _prefs();
     final list = parse(p.getString(listKey));
-    final hit = match(list, parseAllowed(p.getString(allowedKey)), number);
+    final hit = match(list, parseAllowed(p.getString(allowedKey)), number,
+        own: p.getString(ownKey) ?? FirebaseAuth.instance.currentUser?.phoneNumber);
     final at = p.getInt(syncedKey);
     debugPrint('[VS] blocklist check: $number = ${normalizePhone(number)}; '
         '${list.length} numbers on this phone (synced '
