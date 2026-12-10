@@ -2,6 +2,10 @@
 // web-interface/config.php
 require_once __DIR__ . '/time.php';
 
+// php -S serves one request at a time on Windows: no page may hang. Every backend call below has a
+// connect and a total timeout; this caps a whole request (exports wait up to 60 s for the backend).
+set_time_limit(90);
+
 if (session_status() === PHP_SESSION_NONE) {
     session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax']);
     session_start();
@@ -37,6 +41,7 @@ function loginRequest(string $path, array $payload): array {
         CURLOPT_POSTFIELDS     => json_encode($payload),
         CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
         CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 3,
         CURLOPT_TIMEOUT        => 30,      // the email step waits for the mail server
     ]);
     $body = curl_exec($ch);
@@ -85,7 +90,7 @@ function investigatorEmailCode(string $challenge, string $code): array {
 /** off, totp or email (which second factor the login page asks for); totp if the backend is unreachable. */
 function investigatorMfaMode(): string {
     $ch = curl_init(BACKEND_API_URL . '/api/v1/investigator/mfa-mode');
-    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 5]);
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_TIMEOUT => 5]);
     $body = curl_exec($ch);
     $json = is_string($body) ? json_decode($body, true) : null;
     $mode = is_array($json) ? ($json['mode'] ?? '') : '';
@@ -150,6 +155,7 @@ function backendRequest(string $method, string $path, ?array $body = null): ?arr
     $options = [
         CURLOPT_CUSTOMREQUEST  => $method,
         CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 3,
         CURLOPT_TIMEOUT        => 20,
     ];
     if ($body !== null) {
@@ -190,6 +196,7 @@ function backendDownload(string $method, string $path): bool {
     curl_setopt_array($ch, [
         CURLOPT_CUSTOMREQUEST  => $method,
         CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 3,
         CURLOPT_TIMEOUT        => 60,
         CURLOPT_HTTPHEADER     => ['Authorization: Bearer ' . ($_SESSION['investigator_id_token'] ?? '')],
         CURLOPT_HEADERFUNCTION => function ($ch, $line) use (&$headers) {

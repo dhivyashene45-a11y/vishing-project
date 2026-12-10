@@ -125,14 +125,21 @@ curl -s -b "$J" -o "$OUT/case.zip" "$W/api/export_custody.php?id=$CASE"
 curl -s -b "$J" -o "$OUT/calls.zip" "$W/api/export_logs.php"
 for z in case.zip calls.zip; do check "TC17 $z export is a ZIP" 'head -c2 "$OUT/$z" | grep -q PK'; done
 
-# ---- TC22 real-time dashboard: Server-Sent Events through events.php, page updates in place
+# ---- TC22 real-time dashboard: live.js asks changes.php every 20 s (backend memory, no Firestore read)
 check "TC22 dashboard pages load live.js" 'grep -q "live.js" "$OUT/calls.html" && grep -q "data-live-content" "$OUT/calls.html"'
-R=$(curl -s -o /dev/null -w "%{http_code}" "$W/events.php")
-check "TC22 event stream refused without a login" '[ "$R" = 401 ]'
-curl -s -X POST -o /dev/null "http://127.0.0.1:8011/e2e/live/calls?delay=1.5"
-curl -s -b "$J" -N --max-time 4 -D "$OUT/events.h" "$W/events.php" > "$OUT/events.txt"
-check "TC22 event stream is text/event-stream with a hello" 'grep -qi "content-type: text/event-stream" "$OUT/events.h" && grep -q "^event: hello" "$OUT/events.txt"'
-check "TC22 a change reaches the dashboard, without call data" 'grep -q "^event: change" "$OUT/events.txt" && grep -q "\"topic\": \"calls\"" "$OUT/events.txt" && ! grep -q "+60\|@" "$OUT/events.txt"'
+R=$(curl -s -o /dev/null -w "%{http_code}" "$W/changes.php")
+check "TC22 change check refused without a login" '[ "$R" = 401 ]'
+curl -s -b "$J" "$W/changes.php?since=-1" > "$OUT/changes0.json"
+S0=$(grep -o '"seq":[0-9]*' "$OUT/changes0.json" | grep -o '[0-9]*$')
+curl -s -X POST -o /dev/null "http://127.0.0.1:8011/e2e/live/calls?delay=0.2"
+sleep 1
+curl -s -b "$J" "$W/changes.php?since=$S0" > "$OUT/changes1.json"
+check "TC22 a change reaches the dashboard, without call data" 'grep -q "\"topics\":\[\"calls\"\]" "$OUT/changes1.json" && ! grep -q "+60\|@" "$OUT/changes1.json"'
+# php -S serves one request at a time: the live check must be short so pages never wait behind it
+LT=$(curl -s -b "$J" -o /dev/null -w "%{time_total}" "$W/changes.php?since=$S0")
+PT=$(curl -s -b "$J" -o /dev/null -w "%{time_total}" "$W/calls.php")
+check "TC22 live check is short (${LT} s) and a page right after it loads (${PT} s)" 'awk "BEGIN{exit !($LT < 1 && $PT < 3)}"'
+[ -e ../web-interface/events.php ] && bad "TC22 events.php (long-lived stream) still exists" || ok "TC22 no long-lived stream on the PHP server"
 
 # ---- TC18 Firestore quota used up (RESOURCE_EXHAUSTED)
 curl -s -X POST -o /dev/null "http://127.0.0.1:8011/e2e/quota/1"

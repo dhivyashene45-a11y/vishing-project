@@ -1,4 +1,6 @@
 """
+GET /api/v1/investigator/changes?since=N: what the dashboard checks every 20 s (no Firestore read).
+
 GET /api/v1/investigator/events: Server-Sent Events for the dashboard (web-interface/events.php
 proxies it, so the investigator's token never reaches the browser's JavaScript).
 
@@ -25,6 +27,15 @@ MAX_SECONDS = 25 * 60.0
 
 def sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+@router.get("/investigator/changes")
+async def changes(since: int = -1, user: dict = Depends(current_investigator)):
+    """The dashboard's check every 20 s (web-interface/changes.php): which topics changed after
+    [since]. Answered from the listeners' memory, no Firestore read; a short request, so the PHP
+    server (one request at a time on Windows) is never held open."""
+    await asyncio.to_thread(hub.start, get_db())       # once; later calls return at once
+    return hub.changes_since(since) | {"live": hub.live()}
 
 
 @router.get("/investigator/events")

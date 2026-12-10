@@ -21,7 +21,7 @@ then only the changes.
 import asyncio
 import logging
 import threading
-from collections import Counter
+from collections import Counter, deque
 
 from google.cloud.firestore_v1.base_query import FieldFilter
 
@@ -43,6 +43,9 @@ COLLECTIONS = {
 }
 
 
+RECENT = 500      # changes kept in memory for GET /investigator/changes
+
+
 class Hub:
     def __init__(self, collections: dict = COLLECTIONS):
         self.collections = collections
@@ -52,6 +55,7 @@ class Hub:
         self._ready: set = set()
         self._started = False
         self.seq = 0
+        self._recent: deque = deque(maxlen=RECENT)   # (seq, topic): for the dashboard's 20 s check
 
     # ------------------------------------------------------------ listeners
     def start(self, db) -> None:
@@ -110,12 +114,24 @@ class Hub:
         with self._lock:
             self.seq += 1
             event = event | {"seq": self.seq}
+            self._recent.append((self.seq, event["topic"]))
             subscribers = list(self._subscribers)
         for loop, queue in subscribers:
             try:
                 loop.call_soon_threadsafe(queue.put_nowait, event)
             except RuntimeError:                    # that dashboard's event loop is closed
                 pass
+
+    def changes_since(self, since: int) -> dict:
+        """Topics changed after [since] (a seq from an earlier answer), from memory only: no Firestore read.
+        reset: the dashboard cannot know what it missed (first check, backend restarted, or more than
+        RECENT changes ago) and should simply reload its page."""
+        with self._lock:
+            seq = self.seq
+            oldest = self._recent[0][0] if self._recent else seq + 1
+            topics = sorted({t for s, t in self._recent if s > since})
+        reset = since < 0 or since > seq or (since < oldest - 1 and since < seq)
+        return {"seq": seq, "topics": [] if since < 0 else topics, "reset": reset and since >= 0}
 
     def subscribe(self) -> asyncio.Queue:
         queue: asyncio.Queue = asyncio.Queue()

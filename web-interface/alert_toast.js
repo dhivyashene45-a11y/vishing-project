@@ -68,8 +68,8 @@ document.addEventListener("DOMContentLoaded", function () {
   let seenAlertIds = new Set(JSON.parse(localStorage.getItem('seenAlertIds') || '[]'));
 
   // Real time: live.js tells us when call_logs changed (Firestore listener on the backend, pushed
-  // over Server-Sent Events); only then are the flagged calls read. Polling (at most once a minute,
-  // only while visible, shared by all tabs through localStorage) runs only while that stream is down.
+  // in the 20 s check); only then are the flagged calls read. Polling (at most once a minute,
+  // only while visible, shared by all tabs through localStorage) runs only while that check fails.
   const POLL_MS = 60000;
   const lastPoll = () => Number(localStorage.getItem('alertLastPoll') || 0);
   const streamUp = () => !!(window.VSLive && window.VSLive.connected);

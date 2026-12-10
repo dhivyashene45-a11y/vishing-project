@@ -133,3 +133,35 @@ def test_sse_stream_says_hello_and_pings(client):
     assert 'event: hello\ndata: {"live": false}' in text
     assert "event: ping" in text
     assert hub.subscriber_count() == 0                      # unsubscribed when the stream ended
+
+
+def test_changes_since_comes_from_memory():
+    hub = live_updates.Hub()
+    first = hub.changes_since(-1)                           # first check: only the current position
+    assert first == {"seq": 0, "topics": [], "reset": False}
+    hub.publish({"topic": "calls"})
+    hub.publish({"topic": "blocklist"})
+    hub.publish({"topic": "calls"})
+    assert hub.changes_since(0) == {"seq": 3, "topics": ["blocklist", "calls"], "reset": False}
+    assert hub.changes_since(2) == {"seq": 3, "topics": ["calls"], "reset": False}
+    assert hub.changes_since(3) == {"seq": 3, "topics": [], "reset": False}
+    assert hub.changes_since(9)["reset"] is True            # backend restarted: seq went back
+
+
+def test_changes_since_too_old_asks_for_a_reload(monkeypatch):
+    monkeypatch.setattr(live_updates, "RECENT", 2)
+    hub = live_updates.Hub()
+    for _ in range(5):
+        hub.publish({"topic": "audit"})
+    assert hub.changes_since(1)["reset"] is True            # changes 2-3 are no longer in memory
+    assert hub.changes_since(3) == {"seq": 5, "topics": ["audit"], "reset": False}
+
+
+def test_changes_endpoint_needs_an_investigator_and_reads_no_documents(client):
+    c, hub = client
+    assert c.get("/api/v1/investigator/changes").status_code == 401
+    assert c.get("/api/v1/investigator/changes", headers={"Authorization": "Bearer good:alice"}).status_code == 403
+    hub.publish({"topic": "calls", "collection": "call_logs", "changes": {"added": 1}})
+    r = c.get("/api/v1/investigator/changes?since=0", headers={"Authorization": "Bearer good:inv"})
+    assert r.status_code == 200
+    assert r.json() == {"seq": 1, "topics": ["calls"], "reset": False, "live": False}

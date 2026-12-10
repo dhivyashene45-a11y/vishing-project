@@ -1,19 +1,20 @@
 // web-interface/live.js - real-time dashboard without reloading the page.
 //
-// events.php streams Server-Sent Events from the backend, which keeps one Firestore listener per
-// collection. An event says only which collection changed ("calls", "requests", "cases",
-// "blocklist", "audit", "custody"). This page then fetches itself again (the normal PHP page, with
-// all access checks) and swaps <main> and the sidebar in place. Nothing polls while the stream is
-// up. If the stream drops, the page refreshes in place every 60 s until it is back.
+// Every 20 s (only while the tab is visible) changes.php asks the backend "what changed since seq X?".
+// The backend keeps one Firestore listener per collection and answers from memory (no Firestore
+// read). The answer says only which topics changed ("calls", "requests", "cases", "blocklist",
+// "audit", "custody"). This page then fetches itself again (the normal PHP page, with all access
+// checks) and swaps <main> and the sidebar in place. No long-lived request: php -S on Windows serves
+// one request at a time, and an open stream made every other page wait. If the check fails, the page
+// refreshes in place every 60 s until it works again.
 //
 // Other scripts can listen: window.addEventListener('vs-live', e => e.detail.topic ...).
 (function () {
   if (!document.querySelector('main')) return;
 
   const FALLBACK_MS = 60000;   // refresh period while the stream is down
-  const STALE_MS = 45000;      // no ping for this long: the stream is dead
   const live = (window.VSLive = { connected: false, lastEvent: 0 });
-  let source = null, fallback = null, debounce = null, waiting = false, lastBeat = 0;
+  let fallback = null, debounce = null, waiting = false;
 
   // ---------------------------------------------------------------- status pill
   const pill = document.createElement('button');
@@ -94,8 +95,9 @@
     debounce = setTimeout(() => refresh(false), 800);   // several changes in a row: one refresh
   }
 
-  // ---------------------------------------------------------------- stream and fallback
-  function beat() { lastBeat = Date.now(); }
+  // ---------------------------------------------------------------- 20 s check and fallback
+  const CHECK_MS = 20000;
+  let seq = -1, checking = false;
 
   function setConnected(on) {
     live.connected = on;
@@ -103,40 +105,49 @@
     if (!on && !fallback) {
       fallback = setInterval(() => {
         if (document.visibilityState === 'visible') refresh(false);
-        if (!live.connected) connect();
       }, FALLBACK_MS);
     }
     showStatus();
   }
 
-  function connect() {
-    if (source) source.close();
-    source = new EventSource('events.php');
-    source.addEventListener('hello', () => { beat(); setConnected(true); });
-    source.addEventListener('ping', beat);
-    source.addEventListener('change', e => {
-      beat();
-      let detail = {};
-      try { detail = JSON.parse(e.data); } catch (_) {}
-      live.lastEvent = Date.now();
-      window.dispatchEvent(new CustomEvent('vs-live', { detail }));
-      scheduleRefresh();
-    });
-    source.addEventListener('down', () => setConnected(false));
-    source.onerror = () => { if (source.readyState === EventSource.CLOSED) setConnected(false); };
+  async function check() {
+    if (checking || document.visibilityState !== 'visible') return;
+    checking = true;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 8000);
+    try {
+      const r = await fetch('changes.php?since=' + seq, { credentials: 'same-origin', cache: 'no-store', signal: ctl.signal });
+      if (r.status === 401) { location.reload(); return; }      // logged out
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const d = await r.json();
+      const first = seq < 0;
+      seq = d.seq;
+      setConnected(true);
+      if (first) return;
+      if (d.reset) { scheduleRefresh(); return; }
+      if (d.topics.length) {
+        live.lastEvent = Date.now();
+        for (const topic of d.topics) window.dispatchEvent(new CustomEvent('vs-live', { detail: { topic } }));
+        scheduleRefresh();
+      }
+    } catch (err) {
+      setConnected(false);
+    } finally {
+      clearTimeout(timer);
+      checking = false;
+    }
   }
 
-  // A dead link (laptop asleep, backend stopped) does not always fire an error.
-  setInterval(() => {
-    if (live.connected && Date.now() - lastBeat > STALE_MS) { setConnected(false); connect(); }
-  }, 10000);
+  setInterval(check, CHECK_MS);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && waiting && !busy()) refresh(false);
+    if (document.visibilityState !== 'visible') return;
+    check();
+    if (waiting && !busy()) refresh(false);
   });
   document.addEventListener('focusout', () => setTimeout(() => {
     if (waiting && !busy()) refresh(false);
   }, 300));
 
   setConnected(false);
-  connect();
+  check();
 })();
