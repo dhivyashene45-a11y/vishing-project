@@ -21,21 +21,21 @@ if ($a): ?>
     <p class="text-sm">Hash chain: <?= badge($a['chain']['ok'] ? 'intact' : 'broken at entry ' . $a['chain']['broken_at']) ?>
         <span class="text-xs text-slate-500"><?= (int)$a['chain']['entries'] ?> entries</span></p>
 </form>
-<section class="bg-[#111625] rounded-xl border border-slate-800/80 p-5 overflow-x-auto">
-    <table class="w-full text-left text-xs font-mono">
-        <tr class="text-slate-400"><th class="py-2">#</th><th>Time (MYT / UTC)</th><th>Investigator</th><th>Action</th><th>Target</th><th>Detail</th><th>Entry hash</th></tr>
+<section class="bg-[#111625] rounded-xl border border-slate-800/80 p-5">
+    <?= tableStart([['#', 3], ['Time (MYT / UTC)', 11.5], ['Investigator', 10.5], ['Action', 8.5], ['Target', 10],
+        ['Detail', 11], ['Entry hash', 8.5]], 'text-xs font-mono') ?>
         <?php foreach ($entries as $x): ?>
-        <tr class="border-t border-slate-800/60 align-top">
-            <td class="py-2"><?= (int)$x['seq'] ?></td>
-            <td class="whitespace-nowrap pr-2"><?= e(showTimeBoth($x['at'])) ?></td>
-            <td class="pr-2"><?= e($x['investigator']) ?></td>
-            <td class="pr-2"><?= badge($x['action']) ?></td>
-            <td class="pr-2 break-all"><?= e($x['target']) ?></td>
-            <td class="pr-2 break-all text-slate-400"><?= e($x['detail']) ?></td>
-            <td class="break-all max-w-[10rem] text-slate-500"><?= e(substr($x['entry_hash'], 0, 16)) ?>…</td>
+        <tr>
+            <td><?= (int)$x['seq'] ?></td>
+            <td><?= e(showTimeBoth($x['at'])) ?></td>
+            <td><?= e($x['investigator']) ?></td>
+            <td><?= badge($x['action']) ?></td>
+            <td><?= e($x['target']) ?></td>
+            <td class="text-slate-400"><?= e($x['detail']) ?></td>
+            <td class="text-slate-500 vs-nowrap"><?= e(substr($x['entry_hash'], 0, 16)) ?>…</td>
         </tr>
         <?php endforeach; ?>
-    </table>
+    <?= tableEnd() ?>
 </section>
 <?php endif;
 pageEnd();

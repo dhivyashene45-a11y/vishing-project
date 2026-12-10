@@ -93,17 +93,17 @@ $input = 'bg-[#0d111c] border border-slate-700 rounded-lg px-3 py-2 text-sm text
     ?>
 </div>
 
-<section class="bg-[#111625] rounded-xl border border-slate-800/80 p-5 overflow-x-auto">
+<section class="bg-[#111625] rounded-xl border border-slate-800/80 p-5">
     <h3 class="text-sm font-bold text-slate-200 mb-3">Evidence items</h3>
-    <table class="w-full text-left text-xs">
-        <tr class="text-slate-400"><th class="py-2">Evidence</th><th>Call</th><th>Verdict</th><th>Acquired (MYT / UTC) · by</th><th>SHA-256 at acquisition</th><th>Check</th></tr>
+    <?= tableStart([['Evidence', 7], ['Call', 11], ['Verdict', 8], ['Acquired (MYT / UTC) · by', 11.5],
+        ['SHA-256 at acquisition', 13.5], ['Check', 12]]) ?>
         <?php foreach ($d['evidence'] as $ev): $chk = $checks[$ev['id']] ?? null; ?>
-        <tr class="border-t border-slate-800/60 align-top">
-            <td class="py-3 font-mono"><?= e($ev['id']) ?></td>
+        <tr>
+            <td class="font-mono"><?= e($ev['id']) ?></td>
             <td class="font-mono"><a class="text-indigo-400 hover:underline" href="forensics.php?id=<?= urlencode($ev['call_log_id']) ?>"><?= e($ev['row']['phone']) ?></a><br><span class="text-slate-500"><?= e($ev['channel']) ?> · <?= e(showTimeBoth($ev['row']['timestamp'])) ?></span></td>
             <td><?= badge(verdictText($ev['row'])) ?></td>
             <td class="font-mono"><?= e(showTimeBoth($ev['acquired_at'])) ?><br><span class="text-slate-500"><?= e($ev['acquired_by']) ?></span></td>
-            <td class="font-mono break-all max-w-xs"><?= e($ev['sha256']) ?></td>
+            <td class="font-mono"><?= e($ev['sha256']) ?></td>
             <td>
                 <?= formStart('case.php', 'verify', ['case_id' => $id, 'evidence_id' => $ev['id']]) . button('Verify hash', 'fa-fingerprint', 'ghost') . '</form>' ?>
                 <?php if ($chk): ?>
@@ -112,7 +112,7 @@ $input = 'bg-[#0d111c] border border-slate-700 rounded-lg px-3 py-2 text-sm text
             </td>
         </tr>
         <?php endforeach; ?>
-    </table>
+    <?= tableEnd() ?>
     <?php
     // other calls of the same user that could be added
     $inCase = array_column($d['evidence'], 'call_log_id');

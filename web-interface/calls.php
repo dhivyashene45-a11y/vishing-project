@@ -69,12 +69,12 @@ pageStart('Call Logs', 'Users who share with you and whom you accepted. Times in
     <?= card('<p class="text-3xl font-bold text-emerald-400">' . count(array_filter($calls, fn($c) => in_array(verdictText($c), ['Human likely', 'AUTHENTIC'], true))) . '</p>', 'Human likely / no alert') ?>
 </div>
 
-<section class="bg-[#111625] rounded-xl border border-slate-800/80 p-5 overflow-x-auto">
-    <table class="w-full text-left text-sm">
-        <tr class="text-xs text-slate-400"><th class="py-2">Call</th><th>User</th><th>Time (MYT / UTC)</th><th>Caller</th><th>Channel</th><th>Peak risk</th><th>Verdict</th><th></th></tr>
+<section class="bg-[#111625] rounded-xl border border-slate-800/80 p-5">
+    <?= tableStart([['Call', 6], ['User', 10], ['Time (MYT / UTC)', 11.5], ['Caller', 10], ['Channel', 6.5],
+        ['Peak risk', 5], ['Verdict', 8.5], ['Actions', 5.5]], 'text-xs font-mono') ?>
         <?php foreach ($calls as $c): ?>
-        <tr class="border-t border-slate-800/60 font-mono text-xs">
-            <td class="py-3 text-indigo-400">#<?= e($c['case_id']) ?></td>
+        <tr>
+            <td class="text-indigo-400">#<?= e($c['case_id']) ?></td>
             <td><?= e($c['userEmail']) ?></td>
             <td><?= e(showTimeBoth($c['timestamp_utc'])) ?></td>
             <td><?= e(($c['is_spoofed'] ? $c['phone'] : maskNumber($c['phone'])) . numberBadge($c)) ?></td>
@@ -84,7 +84,7 @@ pageStart('Call Logs', 'Users who share with you and whom you accepted. Times in
             <td><a class="text-indigo-400 hover:underline" href="forensics.php?id=<?= urlencode($c['doc_id']) ?>">Analyse</a></td>
         </tr>
         <?php endforeach; ?>
-    </table>
+    <?= tableEnd() ?>
     <?php if (!$calls): ?><p class="text-center text-slate-400 p-4">No calls match. Users appear here after they share and you accept them (Permissions).</p><?php endif; ?>
 </section>
 <?php pageEnd();

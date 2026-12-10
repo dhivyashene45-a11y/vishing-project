@@ -34,7 +34,7 @@ include 'templates/header.php';
     <div class="flex">
         <?php include 'templates/sidebar.php'; ?>
 
-        <main class="ml-64 flex-1 min-h-screen p-8">
+        <main class="ml-64 flex-1 min-w-0 min-h-screen p-8">
             <!-- Header Banner -->
             <div class="mb-8 flex items-center justify-between border-b border-slate-800 pb-5">
                 <div>
@@ -80,36 +80,37 @@ include 'templates/header.php';
                         <p class="text-xs text-slate-500 mt-1">All user authorization requests have been processed.</p>
                     </div>
                 <?php else: ?>
-                    <div class="overflow-x-auto">
-                        <table class="w-full text-left border-collapse">
+                    <div class="vs-scroll">
+                        <table class="vs-table vs-padded text-sm" style="min-width:58rem">
+                            <colgroup><col style="width:15rem"><col style="width:14rem"><col style="width:12rem"><col style="width:7rem"><col style="width:13rem"></colgroup>
                             <thead>
-                                <tr class="bg-[#0d111c]/60 text-[11px] uppercase tracking-wider text-slate-400 border-b border-slate-800 font-mono">
-                                    <th class="py-3.5 px-6">User Email</th>
-                                    <th class="py-3.5 px-6">Request ID</th>
-                                    <th class="py-3.5 px-6">Requested At</th>
-                                    <th class="py-3.5 px-6">Status</th>
-                                    <th class="py-3.5 px-6 text-right">Actions</th>
+                                <tr class="bg-[#0d111c]/60 text-[11px] uppercase tracking-wider border-b border-slate-800 font-mono">
+                                    <th scope="col">User Email</th>
+                                    <th scope="col">Request ID</th>
+                                    <th scope="col">Requested At</th>
+                                    <th scope="col">Status</th>
+                                    <th scope="col" class="text-right">Actions</th>
                                 </tr>
                             </thead>
-                            <tbody class="divide-y divide-slate-800/60 text-sm">
+                            <tbody>
                                 <?php foreach ($pendingRequests as $req): ?>
                                     <tr class="hover:bg-slate-800/20 transition-colors">
-                                        <td class="py-4 px-6 font-semibold text-slate-200">
+                                        <td class="font-semibold text-slate-200">
                                             <?= htmlspecialchars($req['userEmail'] ?? 'N/A') ?>
                                         </td>
-                                        <td class="py-4 px-6 font-mono text-xs text-indigo-400">
+                                        <td class="font-mono text-xs text-indigo-400">
                                             <?= htmlspecialchars($req['doc_id'] ?? $req['id'] ?? 'N/A') ?>
                                         </td>
-                                        <td class="py-4 px-6 font-mono text-xs text-slate-400">
+                                        <td class="font-mono text-xs text-slate-400">
                                             <?= htmlspecialchars($req['requestedAt'] ?? '—') ?>
                                         </td>
-                                        <td class="py-4 px-6">
+                                        <td>
                                             <span class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono font-semibold rounded-md bg-amber-500/10 text-amber-400 border border-amber-500/30">
                                                 <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
                                                 PENDING
                                             </span>
                                         </td>
-                                        <td class="py-4 px-6 text-right">
+                                        <td class="text-right">
                                             <form method="POST" action="permissions.php" class="inline-flex items-center gap-2">
                                                 <?= csrfField() ?>
                                                 <input type="hidden" name="doc_id" value="<?= htmlspecialchars($req['doc_id'] ?? $req['id'] ?? '') ?>">

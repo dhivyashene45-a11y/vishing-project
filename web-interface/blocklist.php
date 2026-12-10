@@ -55,27 +55,27 @@ pageStart('Blocklist', 'Numbers flagged by an investigator. App users\' phones r
 </section>
 
 <?php if ($rows !== null): ?>
-<section class="bg-[#111625] rounded-xl border border-slate-800/80 p-5 overflow-x-auto">
+<section class="bg-[#111625] rounded-xl border border-slate-800/80 p-5">
     <h3 class="text-sm font-bold text-slate-200 mb-3"><?= count($rows) ?> blocked number<?= count($rows) === 1 ? '' : 's' ?></h3>
-    <table class="w-full text-left text-xs">
-        <tr class="text-slate-400"><th class="py-2">Number</th><th>Reason</th><th>Case</th><th>Investigator</th><th>Blocked (MYT / UTC)</th><th>Review</th><th></th></tr>
+    <?= tableStart([['Number', 8], ['Reason', 8.5], ['Case', 7], ['Investigator', 9], ['Blocked (MYT / UTC)', 11.5],
+        ['Review', 6.5], ['Actions', 12.5]]) ?>
         <?php foreach ($rows as $r): $due = $r['reviewDate'] && $r['reviewDate'] <= $today; ?>
-        <tr class="border-t border-slate-800/60 align-top">
-            <td class="py-3 font-mono"><?= e($r['number']) ?></td>
-            <td class="pr-2"><?= e($r['reason']) ?></td>
+        <tr>
+            <td class="font-mono vs-nowrap" title="<?= e($r['number']) ?>"><?= e($r['number']) ?></td>
+            <td><?= e($r['reason']) ?></td>
             <td class="font-mono"><?= $r['caseId'] ? '<a class="text-indigo-400 hover:underline" href="case.php?id=' . urlencode($r['caseId']) . '">' . e($r['caseId']) . '</a>' : '—' ?></td>
-            <td class="pr-2"><?= e($r['investigator']) ?></td>
-            <td class="font-mono whitespace-nowrap pr-2"><?= e(showTimeBoth($r['blockedAt'])) ?></td>
+            <td><?= e($r['investigator']) ?></td>
+            <td class="font-mono"><?= e(showTimeBoth($r['blockedAt'])) ?></td>
             <td class="font-mono"><?= $r['reviewDate'] ? e($r['reviewDate']) . ($due ? ' ' . badge('review due') : '') : '—' ?></td>
             <td>
-                <?= formStart('blocklist.php', 'unblock', ['number' => $r['number']], 'flex gap-2')
-                    . '<input name="reason" maxlength="200" placeholder="Reason (optional)" class="' . $input . ' w-40">'
-                    . button('Unblock', 'fa-unlock', 'ghost') . '</form>' ?>
+                <?= formStart('blocklist.php', 'unblock', ['number' => $r['number']], 'flex items-center gap-2')
+                    . '<input name="reason" maxlength="200" placeholder="Reason" title="Unblock reason (optional)" aria-label="Unblock reason (optional)" class="' . str_replace('text-sm', 'text-xs', $input) . ' flex-1 min-w-0">'
+                    . '<span class="shrink-0">' . button('Unblock', 'fa-unlock', 'ghost') . '</span></form>' ?>
             </td>
         </tr>
         <?php endforeach; ?>
-        <?php if (!$rows): ?><tr><td colspan="7" class="py-3 text-slate-500">No blocked numbers.</td></tr><?php endif; ?>
-    </table>
+        <?= $rows ? '' : tableEmpty(7, 'No blocked numbers.') ?>
+    <?= tableEnd() ?>
 </section>
 <?php endif;
 pageEnd();

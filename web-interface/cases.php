@@ -23,12 +23,12 @@ pageStart('Cases', 'Case ID, investigator, status and evidence. Open a case from
         </select></label>
     <?= button('Filter', 'fa-filter') ?>
 </form>
-<section class="bg-[#111625] rounded-xl border border-slate-800/80 p-5 overflow-x-auto">
-    <table class="w-full text-left text-sm">
-        <tr class="text-xs text-slate-400"><th class="py-2">Case ID</th><th>Title</th><th>User</th><th>Investigator</th><th>Opened (MYT / UTC)</th><th>Evidence</th><th>Status</th><th>Consent</th></tr>
+<section class="bg-[#111625] rounded-xl border border-slate-800/80 p-5">
+    <?= tableStart([['Case ID', 7], ['Title', 7.5], ['User', 10.5], ['Investigator', 10.5], ['Opened (MYT / UTC)', 11.5],
+        ['Evidence', 4.5], ['Status', 6.5], ['Consent', 5]]) ?>
         <?php foreach ($shown as $c): ?>
-        <tr class="border-t border-slate-800/60 text-xs">
-            <td class="py-3 font-mono"><a class="text-indigo-400 hover:underline" href="case.php?id=<?= urlencode($c['case_id']) ?>"><?= e($c['case_id']) ?></a></td>
+        <tr>
+            <td class="font-mono vs-nowrap"><a class="text-indigo-400 hover:underline" href="case.php?id=<?= urlencode($c['case_id']) ?>"><?= e($c['case_id']) ?></a></td>
             <td><?= e($c['title']) ?></td>
             <td class="font-mono"><?= e($c['user_email']) ?></td>
             <td class="font-mono"><?= e($c['investigator']) ?></td>
@@ -38,7 +38,7 @@ pageStart('Cases', 'Case ID, investigator, status and evidence. Open a case from
             <td><?= badge($c['consent'] ? 'granted' : 'withdrawn') ?></td>
         </tr>
         <?php endforeach; ?>
-    </table>
+    <?= tableEnd() ?>
     <?php if (!$shown): ?><p class="text-center text-slate-400 p-4">No cases yet.</p><?php endif; ?>
 </section>
 <?php pageEnd();

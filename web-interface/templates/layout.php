@@ -7,7 +7,7 @@ function pageStart(string $title, string $subtitle = '', string $actions = ''): 
     include __DIR__ . '/header.php';
     echo '<div class="flex">';
     include __DIR__ . '/sidebar.php';
-    echo '<main class="ml-64 flex-1 min-h-screen">'
+    echo '<main class="ml-64 flex-1 min-w-0 min-h-screen">'
         . '<header class="bg-[#0d111c]/80 backdrop-blur px-6 py-4 border-b border-slate-800/80 sticky top-0 z-10 flex items-center justify-between gap-4">'
         . '<div><h2 class="text-xl font-bold text-slate-100">' . e($title) . '</h2>'
         . ($subtitle !== '' ? '<p class="text-xs text-slate-400 font-mono">' . e($subtitle) . '</p>' : '')
@@ -79,6 +79,32 @@ function badge(string $text): string {
             ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
             : 'bg-slate-500/10 text-slate-300 border-slate-500/30');
     return '<span class="px-2 py-0.5 rounded-full border text-[11px] font-mono ' . $cls . '">' . e($text) . '</span>';
+}
+
+/**
+ * Start of a data table: header row and fixed column widths. $cols = [[label, width in rem], ...].
+ * The widths add up to the table's min-width, so on a narrow screen it scrolls sideways instead of
+ * squashing the columns. Close with tableEnd(). Styles: .vs-table in templates/header.php.
+ */
+function tableStart(array $cols, string $class = 'text-xs'): string {
+    $colgroup = $head = '';
+    $min = 0;
+    foreach ($cols as [$label, $rem]) {
+        $colgroup .= '<col style="width:' . $rem . 'rem">';
+        $head .= '<th scope="col">' . e($label) . '</th>';
+        $min += $rem;
+    }
+    return '<div class="vs-scroll"><table class="vs-table ' . e($class) . '" style="min-width:' . $min . 'rem">'
+        . '<colgroup>' . $colgroup . '</colgroup><thead><tr>' . $head . '</tr></thead><tbody>';
+}
+
+/** A full-width message row ("No blocked numbers.") inside a tableStart() table. */
+function tableEmpty(int $cols, string $text): string {
+    return '<tr><td colspan="' . $cols . '" class="text-slate-500">' . e($text) . '</td></tr>';
+}
+
+function tableEnd(): string {
+    return '</tbody></table></div>';
 }
 
 /** Hidden fields for a POST form: CSRF token + action. */
