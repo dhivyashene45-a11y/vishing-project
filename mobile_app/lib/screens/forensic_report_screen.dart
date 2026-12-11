@@ -7,6 +7,7 @@ import '../utils/call_report_pdf.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:open_file/open_file.dart';
 import '../services/api_error.dart';
+import '../widgets/next_steps.dart';
 
 class ForensicReportScreen extends StatelessWidget {
   final String? blockedNumber;
@@ -88,12 +89,11 @@ class ForensicReportScreen extends StatelessWidget {
             );
           }
 
-          // Filter strictly for High-risk suspected calls (and optional specific blockedNumber)
+          // High-risk calls, AI-likely voices and MEDIUM/HIGH number risk (optionally one number)
           final suspectedDocs =
               CallLogService.newestFirst(snapshot.data!).where((doc) {
             final data = doc.data();
-            final status = (data['status'] ?? '').toString().toLowerCase();
-            if (status != 'high') return false;
+            if (!needsNextSteps(data)) return false;
 
             if (blockedNumber != null && blockedNumber!.isNotEmpty) {
               final docNumber =
@@ -193,10 +193,17 @@ class ForensicReportScreen extends StatelessWidget {
                             ],
                           ),
                           const SizedBox(height: 16),
+                          NextStepsChecklist(
+                              number: (data['phone_number'] ??
+                                      data['phoneNumber'] ??
+                                      '')
+                                  .toString()),
+                          const SizedBox(height: 16),
                           SizedBox(
                             width: double.infinity,
                             child: ElevatedButton.icon(
-                              onPressed: () => _generateAndOpenPdf(context, report),
+                              onPressed: () =>
+                                  _generateAndOpenPdf(context, report),
                               icon: const Icon(Icons.picture_as_pdf,
                                   size: 18, color: Colors.white),
                               label: const Text('Download PDF Report',

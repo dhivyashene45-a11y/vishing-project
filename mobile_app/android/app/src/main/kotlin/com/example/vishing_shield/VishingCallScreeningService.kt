@@ -295,13 +295,17 @@ class VishingCallScreeningService : CallScreeningService() {
             )
         }
         val title = "Caller risk: ${risk.level.uppercase()} (${risk.score}/100)" + if (silenced) " - silenced" else ""
-        val text = (number ?: "Hidden number") + ": " +
+        // HIGH: plain advice first (same words as the app, SafetyText.riskyNumber), then the reasons.
+        val advice = if (risk.level == "high")
+            "This number looks risky. If you answer, don't share personal details or codes." else null
+        val text = (if (advice != null) "$advice\n" else "") +
+            (number ?: "Hidden number") + ": " +
             (risk.reasons.joinToString(" ").ifEmpty { "No warning signs." }) +
             "\nVoice check runs on Vishing Shield calls."
         val builder = NotificationCompat.Builder(this, RISK_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_shield)
             .setContentTitle(title)
-            .setContentText(text)
+            .setContentText(advice ?: text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_STATUS)

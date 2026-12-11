@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.net.Uri
+import android.util.Log
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
@@ -145,6 +146,37 @@ class MainActivity : FlutterActivity() {
                     "blocked" to (prefs.getStringSet(VishingCallScreeningService.BLOCKED_KEY, emptySet()) ?: emptySet()).toList(),
                     "reported" to (prefs.getStringSet(VishingCallScreeningService.REPORTED_KEY, emptySet()) ?: emptySet()).toList()
                 ))
+            }
+            "openDialer" -> {
+                // ACTION_DIAL opens the phone app with the number filled in; the user presses Call.
+                // Never ACTION_CALL: nothing is dialled automatically (and no CALL_PHONE permission).
+                val number = (arguments as? Map<*, *>)?.get("number") as? String ?: "997"
+                try {
+                    startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(number)))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("no_dialer", e.toString(), null)
+                }
+            }
+            "blockNumber" -> {
+                // "Block number" in the app: the same list as the notification's button (SIM calls
+                // from it are rejected before they ring; the app refuses in-app calls from it).
+                val number = (arguments as? Map<*, *>)?.get("number") as? String
+                if (number.isNullOrBlank()) {
+                    result.error("no_number", "No number", null)
+                } else {
+                    PreCallActionReceiver.add(this, VishingCallScreeningService.BLOCKED_KEY,
+                        PreCallRisk.toE164(number) ?: number)
+                    Log.i(VishingCallScreeningService.TAG, "blocked by the user in the app")
+                    result.success(true)
+                }
+            }
+            "isBlocked" -> {
+                val number = (arguments as? Map<*, *>)?.get("number") as? String
+                val prefs = getSharedPreferences("VishingCache", Context.MODE_PRIVATE)
+                val blocked = prefs.getStringSet(VishingCallScreeningService.BLOCKED_KEY, emptySet()) ?: emptySet()
+                result.success(PreCallRisk.listed(number, blocked, emptySet()) == PreCallRisk.Listed.BLOCKED)
             }
             "clearListedNumbers" -> {
                 getSharedPreferences("VishingCache", Context.MODE_PRIVATE).edit()

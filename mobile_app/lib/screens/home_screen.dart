@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../services/scam_list.dart';
+import '../widgets/next_steps.dart';
 import '../services/vishing_task_handler.dart';
 import '../services/voip/voip_batch.dart';
 import '../services/voip/voip_call.dart';
@@ -80,6 +81,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// Refuses calls from numbers on the investigator blocklist (unless allowed), else rings.
   Future<void> _ring(String callId, Map<String, dynamic> data) async {
     final number = (data['callerNumber'] ?? '').toString();
+    if (await PhoneActions.isBlocked(number)) {
+      // the user pressed "Block number" (call report, AI-voice alert or notification)
+      debugPrint('[VS] in-app call $callId refused: you blocked this number');
+      await VoipCall.refuse(callId);
+      return;
+    }
     final hit = await ScamList.lookup(number);
     if (hit != null) {
       debugPrint('[VS] in-app call $callId refused: ${hit.blockedReason}');
@@ -87,19 +94,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       await ScamList.logBlockedCall(number, hit);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('Call from $number blocked: ${hit.blockedReason.substring(9)}')));
+            content: Text(
+                'Call from $number blocked: ${hit.blockedReason.substring(9)}')));
       }
       return;
     }
     if (!mounted || VoipCall.active != null) return;
     final call = VoipCall.incoming(callId, data);
-    Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => InCallScreen(call: call)));
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => InCallScreen(call: call)));
     // Batch receiver screen open: simulated calls are answered without a tap.
     if (BatchReceiver.armed && data['simulated'] == true) {
       call.autoAccept();
     } else if (data['simulated'] == true) {
-      debugPrint('[VS] simulated call rings: "Receive batch calls" is off, answer by hand');
+      debugPrint(
+          '[VS] simulated call rings: "Receive batch calls" is off, answer by hand');
     }
   }
 
