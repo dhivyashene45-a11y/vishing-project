@@ -374,8 +374,9 @@ class _PreCallSettingsState extends State<_PreCallSettings>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed)
+    if (state == AppLifecycleState.resumed) {
       _load(); // back from Android's role dialog
+    }
   }
 
   Future<void> _load() async {
