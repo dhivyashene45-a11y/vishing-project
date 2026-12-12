@@ -6,6 +6,7 @@ import '../services/scam_list.dart';
 import '../utils/myt_time.dart';
 import '../utils/dev_mode.dart';
 import 'phone_number_screen.dart';
+import 'tutorial_screen.dart';
 import '../services/voip/voip_settings.dart';
 import '../theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -81,6 +82,14 @@ class SettingsScreen extends StatelessWidget {
           _buildSection(
             title: 'General',
             children: [
+              _buildTile(
+                icon: Icons.school_outlined,
+                title: 'How Vishing Shield works',
+                subtitle:
+                    'The 3-screen guide: alerts, protected calls, what to do',
+                onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const TutorialScreen())),
+              ),
               _buildTile(
                 icon: Icons.shield_outlined,
                 title: 'Privacy & Data Handling',

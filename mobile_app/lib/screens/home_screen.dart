@@ -11,6 +11,7 @@ import '../services/voip/voip_call.dart';
 import '../theme/app_theme.dart';
 import 'forensic_report_screen.dart'; // Reports tab
 import 'settings_screen.dart'; // Settings tab
+import 'tutorial_screen.dart';
 import 'voip/in_call_screen.dart';
 import 'voip/voip_consent.dart';
 import 'voip/voip_home_screen.dart';
@@ -52,6 +53,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     ScamList.syncIfDue(force: true, why: 'app open');
     _blocklistTimer = Timer.periodic(
         const Duration(hours: 1), (_) => ScamList.syncIfDue(why: 'daily'));
+    // First launch: the 3-screen tutorial (skippable; Settings opens it again).
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => TutorialScreen.showIfFirstLaunch(context));
   }
 
   Timer? _blocklistTimer;
