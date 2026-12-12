@@ -156,6 +156,27 @@ object PreCallRisk {
         return c.length >= 3 && c == clean(b)
     }
 
+    /** What the phone does with a call that is not on a block list. */
+    enum class Ring { RING, SILENCE, REJECT }
+
+    /**
+     * Settings "Auto-reject high-risk calls" (autoReject) and "Silence high-risk calls" (silence),
+     * both off by default. Only HIGH risk (score >= 60) is affected, and never a number the user
+     * allowed. Auto-reject wins over silence. canSilence: Android 10+ (setSilenceCall).
+     */
+    fun ringDecision(risk: Result, flag: Flag, autoReject: Boolean, silence: Boolean, canSilence: Boolean): Ring =
+        when {
+            risk.score < HIGH || flag == Flag.ALLOWED -> Ring.RING
+            autoReject -> Ring.REJECT
+            silence && canSilence -> Ring.SILENCE
+            else -> Ring.RING
+        }
+
+    /** Call log reason for an auto-rejected call ("Blocked:" = blocked by number, voice not analysed). */
+    fun autoRejectReason(risk: Result): String =
+        "Blocked: auto-rejected, high risk (${risk.score}/100)" +
+            if (risk.reasons.isEmpty()) "" else " - " + risk.reasons.joinToString(" ")
+
     /** Which list the number is on. Blocked wins over reported. */
     fun listed(number: String?, blocked: Set<String>, reported: Set<String>): Listed {
         if (number.isNullOrBlank()) return Listed.NONE

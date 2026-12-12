@@ -82,32 +82,37 @@ class CallReport {
     return CallReport._(
       verdict: verdict,
       risk: scored && score is num ? score.toDouble() * 100 : null,
-      caller: name.isEmpty || name == 'Unknown Caller'
-          ? number
-          : '$name ($number)',
+      caller:
+          name.isEmpty || name == 'Unknown Caller' ? number : '$name ($number)',
       reason: reason,
       time: date == null ? notRecorded : formatMyt(date),
       timeUtc: date == null ? notRecorded : date.toUtc().toIso8601String(),
-      action: blocked
-          ? 'Blocked by number'
-          : log['autoDropped'] == true
-              ? 'Call ended by the app'
-              : log['autoDropped'] == false
-                  ? 'Call not ended by the app'
-                  : notRecorded,
+      action: reason.startsWith(autoRejectPrefix)
+          ? 'Rejected automatically (high risk)'
+          : blocked
+              ? 'Blocked by number'
+              : log['autoDropped'] == true
+                  ? 'Call ended by the app'
+                  : log['autoDropped'] == false
+                      ? 'Call not ended by the app'
+                      : notRecorded,
       checks: text(analyses),
       model: text(log['modelVersion']),
       hash: text(log['audio_hash'] ?? log['sha256_hash']) == notRecorded
           ? 'No hash'
           : text(log['audio_hash'] ?? log['sha256_hash']),
-      numberVerified: log['channel'] == 'voip'
-          ? log['peerNumberVerified'] == true
-          : null,
+      numberVerified:
+          log['channel'] == 'voip' ? log['peerNumberVerified'] == true : null,
     );
   }
 
+  /// "Auto-reject high-risk calls" rejected it (VishingCallScreeningService).
+  bool get autoRejected => reason.startsWith(autoRejectPrefix);
+  static const autoRejectPrefix = 'Blocked: auto-rejected';
+
   /// Short text for lists. Only SPOOF may say that an AI voice was detected.
   String get label => switch (verdict) {
+        'BLOCKED' when autoRejected => 'Rejected: high risk',
         'SPOOF' => 'AI voice detected',
         'AUTHENTIC' => 'No AI voice alert',
         'NO SPEECH' => 'No speech - not analysed',

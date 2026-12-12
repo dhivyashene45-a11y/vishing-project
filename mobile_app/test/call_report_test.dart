@@ -73,8 +73,29 @@ void main() {
     final text = String.fromCharCodes(await pdf.save());
     expect(text.startsWith('%PDF'), isTrue);
     expect(text, contains('SHA-256'));
-    for (final claim in ['Verified', 'Ledger', 'Dropped', 'a8f9c2b3', 'CLONE']) {
+    for (final claim in [
+      'Verified',
+      'Ledger',
+      'Dropped',
+      'a8f9c2b3',
+      'CLONE'
+    ]) {
       expect(text, isNot(contains(claim)));
     }
+  });
+
+  test('auto-rejected call: says rejected and why, never "AI voice"', () {
+    final r = CallReport.fromLog({
+      'status': 'High',
+      'phone_number': '+447700900123',
+      'terminationReason':
+          'Blocked: auto-rejected, high risk (70/100) - Foreign number (not a Malaysian +60 number).',
+    });
+    expect(r.verdict, 'BLOCKED');
+    expect(r.autoRejected, isTrue);
+    expect(r.label, 'Rejected: high risk');
+    expect(r.action, 'Rejected automatically (high risk)');
+    expect(r.risk, isNull); // the voice was not analysed
+    expect(r.reason, contains('70/100'));
   });
 }

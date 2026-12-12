@@ -18,7 +18,13 @@ class CallHistoryScreen extends StatefulWidget {
 class _CallHistoryScreenState extends State<CallHistoryScreen> {
   final _logs = CallLogService.ownLogs();
   String _filter = 'All';
-  final List<String> _filters = ['All', 'High', 'Normal', 'Uncertain', 'No speech'];
+  final List<String> _filters = [
+    'All',
+    'High',
+    'Normal',
+    'Uncertain',
+    'No speech'
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -166,7 +172,8 @@ class _CallHistoryScreenState extends State<CallHistoryScreen> {
                             child: Row(
                               children: [
                                 CircleAvatar(
-                                  backgroundColor: color.withValues(alpha: 0.15),
+                                  backgroundColor:
+                                      color.withValues(alpha: 0.15),
                                   child: Icon(
                                     isHigh
                                         ? Icons.warning_amber_rounded
@@ -204,7 +211,8 @@ class _CallHistoryScreenState extends State<CallHistoryScreen> {
                                       ),
                                       if ((data['terminationReason'] ?? '')
                                           .toString()
-                                          .startsWith('Blocked: flagged by investigator')) ...[
+                                          .startsWith(
+                                              'Blocked: flagged by investigator')) ...[
                                         const SizedBox(height: 2),
                                         Text(
                                           (data['terminationReason'] as String)
@@ -215,6 +223,16 @@ class _CallHistoryScreenState extends State<CallHistoryScreen> {
                                               fontSize: 12),
                                         ),
                                         _AllowNumberButton(number: number),
+                                      ],
+                                      if (report.autoRejected) ...[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          report.reason.substring(
+                                              9), // without "Blocked: "
+                                          style: const TextStyle(
+                                              color: AppTheme.danger,
+                                              fontSize: 12),
+                                        ),
                                       ],
                                       const SizedBox(height: 2),
                                       Text(
@@ -285,11 +303,16 @@ class _AllowNumberButtonState extends State<_AllowNumberButton> {
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('Allow this number?'),
-        content: Text('${widget.number} was flagged by an investigator. If you allow it, '
+        content: Text(
+            '${widget.number} was flagged by an investigator. If you allow it, '
             'its calls will ring on this phone again (with a HIGH risk warning).'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Allow')),
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Allow')),
         ],
       ),
     );
@@ -308,7 +331,8 @@ class _AllowNumberButtonState extends State<_AllowNumberButton> {
     return Align(
       alignment: Alignment.centerLeft,
       child: TextButton(
-        style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 28)),
+        style: TextButton.styleFrom(
+            padding: EdgeInsets.zero, minimumSize: const Size(0, 28)),
         onPressed: _allow,
         child: const Text('Allow this number', style: TextStyle(fontSize: 12)),
       ),

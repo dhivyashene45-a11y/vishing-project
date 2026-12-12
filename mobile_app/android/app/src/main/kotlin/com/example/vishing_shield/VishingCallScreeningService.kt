@@ -194,10 +194,33 @@ class VishingCallScreeningService : CallScreeningService() {
             return
         }
 
-        // "Silence high-risk calls" (Settings, default off): the phone does not ring, the call is
-        // not rejected and still shows as a missed call. Never for a number the user allowed.
-        val silence = risk.level == "high" && flag != PreCallRisk.Flag.ALLOWED &&
-            silenceHighRisk() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        // Settings (both default off): "Auto-reject high-risk calls" rejects HIGH risk (score >= 60)
+        // before it rings; "Silence high-risk calls" lets it ring silently (still a missed call).
+        // Never for a number the user allowed. A failure here is caught by onScreenCall: the call rings.
+        val decision = PreCallRisk.ringDecision(risk, flag, autoRejectHighRisk(), silenceHighRisk(),
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+        Log.i(TAG, "pre-call decision: $decision (score ${risk.score})")
+        if (decision == PreCallRisk.Ring.REJECT) {
+            val reason = PreCallRisk.autoRejectReason(risk)
+            responseBuilder.setDisallowCall(true)
+                .setRejectCall(true)
+                .setSkipCallLog(false)
+                .setSkipNotification(true)
+            respond(callDetails, responseBuilder.build(), responded)
+            showBlockedNotification(rawIncomingNumber,
+                "$rawIncomingNumber rejected: high risk (${risk.score}/100). " +
+                    "You can turn this off in Settings > Auto-reject high-risk calls.", false)
+            logCallToFirestoreDirect(
+                phoneNumber = rawIncomingNumber,
+                contactName = resolvedContactName ?: "Unknown Caller",
+                status = "High",
+                confidence = 0.0,
+                reason = reason,
+                preCallRisk = risk.toMap()
+            )
+            return
+        }
+        val silence = decision == PreCallRisk.Ring.SILENCE
         responseBuilder.setDisallowCall(false)
             .setRejectCall(false)
             .setSkipCallLog(false)
@@ -272,9 +295,18 @@ class VishingCallScreeningService : CallScreeningService() {
     private fun flutterPrefs() = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
 
     /** Flutter's shared_preferences file: the Settings switch "Silence high-risk calls". */
-    private fun silenceHighRisk(): Boolean =
-        getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
-            .getBoolean("flutter.silence_high_risk", false)
+    private fun silenceHighRisk(): Boolean = flutterSwitch("flutter.silence_high_risk")
+
+    /** The Settings switch "Auto-reject high-risk calls" (default off). */
+    private fun autoRejectHighRisk(): Boolean = flutterSwitch("flutter.auto_reject_high_risk")
+
+    /** A switch that cannot be read counts as off (the call rings). */
+    private fun flutterSwitch(key: String): Boolean = try {
+        flutterPrefs().getBoolean(key, false)
+    } catch (e: Exception) {
+        Log.w(TAG, "[VS] setting $key not read, treated as off: $e")
+        false
+    }
 
     /** For the call log written after the call (MainActivity.getLatestCallMetadata). */
     private fun saveRiskForThisCall(prefs: android.content.SharedPreferences, number: String, risk: PreCallRisk.Result) {

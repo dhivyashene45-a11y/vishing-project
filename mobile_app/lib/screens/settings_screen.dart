@@ -341,6 +341,7 @@ class _PreCallSettings extends StatefulWidget {
 
   /// Read by VishingCallScreeningService (FlutterSharedPreferences, "flutter." prefix).
   static const silenceKey = 'silence_high_risk';
+  static const autoRejectKey = 'auto_reject_high_risk';
 
   @override
   State<_PreCallSettings> createState() => _PreCallSettingsState();
@@ -350,6 +351,7 @@ class _PreCallSettingsState extends State<_PreCallSettings>
     with WidgetsBindingObserver {
   static const _native = MethodChannel('com.example.vishing_shield/role');
   bool _silence = false;
+  bool _autoReject = false;
   bool? _roleHeld;
   int _blocked = 0, _reported = 0;
   DateTime? _synced;
@@ -372,7 +374,8 @@ class _PreCallSettingsState extends State<_PreCallSettings>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _load(); // back from Android's role dialog
+    if (state == AppLifecycleState.resumed)
+      _load(); // back from Android's role dialog
   }
 
   Future<void> _load() async {
@@ -392,6 +395,7 @@ class _PreCallSettingsState extends State<_PreCallSettings>
       _synced = synced;
       _flagged = flagged;
       _silence = p.getBool(_PreCallSettings.silenceKey) ?? false;
+      _autoReject = p.getBool(_PreCallSettings.autoRejectKey) ?? false;
       _roleHeld = held;
       _blocked = blocked;
       _reported = reported;
@@ -408,7 +412,9 @@ class _PreCallSettingsState extends State<_PreCallSettings>
     if (mounted) {
       setState(() {
         _syncing = false;
-        _syncError = ok ? null : 'Not synced: check the internet and that you are signed in.';
+        _syncError = ok
+            ? null
+            : 'Not synced: check the internet and that you are signed in.';
       });
     }
   }
@@ -426,7 +432,9 @@ class _PreCallSettingsState extends State<_PreCallSettings>
             style: AppTheme.bodySmall),
         trailing: _syncing
             ? const SizedBox(
-                width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2))
             : TextButton(onPressed: _syncNow, child: const Text('Sync now')),
       ),
       ListTile(
@@ -459,6 +467,20 @@ class _PreCallSettingsState extends State<_PreCallSettings>
           final p = await SharedPreferences.getInstance();
           await p.setBool(_PreCallSettings.silenceKey, v);
           if (mounted) setState(() => _silence = v);
+        },
+      ),
+      SwitchListTile(
+        title: const Text('Auto-reject high-risk calls',
+            style: TextStyle(color: AppTheme.textPrimary)),
+        subtitle: const Text(
+            'HIGH risk calls (score 60 or more) are rejected before they ring. '
+            'You see them in Call History with the reason. Numbers you allowed still ring.',
+            style: AppTheme.bodySmall),
+        value: _autoReject,
+        onChanged: (v) async {
+          final p = await SharedPreferences.getInstance();
+          await p.setBool(_PreCallSettings.autoRejectKey, v);
+          if (mounted) setState(() => _autoReject = v);
         },
       ),
       ListTile(

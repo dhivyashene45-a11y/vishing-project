@@ -136,4 +136,47 @@ class PreCallRiskTest {
         assertEquals("high", r.level)
         assertTrue(r.reasons.contains("Flagged by investigator."))
     }
+
+    // ---------------------------------------------------- "Auto-reject high-risk calls"
+    private val high = PreCallRisk.score("+44 7700 900123", false, false, Listed.REPORTED)   // 70
+    private val medium = PreCallRisk.score(null, true, null, Listed.NONE)                    // 40
+    private val atThreshold = PreCallRisk.score("012-000 0008", false, false, Listed.REPORTED)  // 60
+
+    @Test
+    fun autoRejectOffNeverRejects() {
+        val ring = PreCallRisk.ringDecision(high, PreCallRisk.Flag.NONE, autoReject = false, silence = false, canSilence = true)
+        assertEquals(PreCallRisk.Ring.RING, ring)
+        assertEquals(PreCallRisk.Ring.SILENCE,     // off: the existing "Silence" switch still works
+            PreCallRisk.ringDecision(high, PreCallRisk.Flag.NONE, autoReject = false, silence = true, canSilence = true))
+    }
+
+    @Test
+    fun autoRejectOnRejectsScore60AndAbove() {
+        assertEquals(70, high.score)
+        assertEquals(60, atThreshold.score)
+        for (r in listOf(high, atThreshold)) {
+            assertEquals(PreCallRisk.Ring.REJECT,
+                PreCallRisk.ringDecision(r, PreCallRisk.Flag.NONE, autoReject = true, silence = false, canSilence = true))
+            assertEquals(PreCallRisk.Ring.REJECT,   // wins over silence, and works below Android 10
+                PreCallRisk.ringDecision(r, PreCallRisk.Flag.NONE, autoReject = true, silence = true, canSilence = false))
+        }
+    }
+
+    @Test
+    fun autoRejectOnLetsMediumLowAndAllowedNumbersRing() {
+        assertEquals(40, medium.score)
+        assertEquals(PreCallRisk.Ring.RING,
+            PreCallRisk.ringDecision(medium, PreCallRisk.Flag.NONE, autoReject = true, silence = true, canSilence = true))
+        val allowed = PreCallRisk.score("012-000 0018", false, false, Listed.NONE, PreCallRisk.Flag.ALLOWED)
+        assertEquals("high", allowed.level)
+        assertEquals(PreCallRisk.Ring.RING,
+            PreCallRisk.ringDecision(allowed, PreCallRisk.Flag.ALLOWED, autoReject = true, silence = true, canSilence = true))
+    }
+
+    @Test
+    fun autoRejectReasonSaysWhyAndCountsAsBlocked() {
+        val reason = PreCallRisk.autoRejectReason(high)
+        assertTrue(reason, reason.startsWith("Blocked: auto-rejected, high risk (70/100) - "))
+        assertTrue(reason, reason.contains("Foreign number") && reason.contains("You reported this number"))
+    }
 }
