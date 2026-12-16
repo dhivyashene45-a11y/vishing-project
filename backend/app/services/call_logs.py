@@ -30,6 +30,15 @@ def user_call_logs(db, uid: str, email: str | None, email_verified: bool) -> lis
     return sorted(found.values(), key=lambda x: str(x.get("timestamp") or ""), reverse=True)
 
 
+def owns_log(uid: str, email: str | None, email_verified: bool, log: dict) -> bool:
+    """True if user_call_logs(uid, email, email_verified) would return [log]: the same rule for one
+    log already read (one document read instead of every log of every sharing user)."""
+    owner = log.get("ownerUid")
+    if owner == uid:
+        return True
+    return bool(email and email_verified and log.get("userEmail") == email and owner in (None, "", uid))
+
+
 def to_row(log: dict) -> dict:
     """Missing values stay empty (None). Nothing is made up."""
     reason = log.get("terminationReason") or ""

@@ -32,9 +32,10 @@ from ...services import investigator_cache
 from ...services import phone_numbers as pn
 from ...services import scam_numbers
 from ...services import mailer
-from ...services.call_logs import to_row, user_call_logs
+from ...services.call_logs import _plain as plain_log, owns_log, to_row, user_call_logs
 
 router = APIRouter()
+CASE_LIST_SECONDS = 60.0       # the case list is read again at most once a minute (or after a case action)
 SIGN_IN_URL = "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword"
 
 
@@ -245,19 +246,45 @@ def _accepted(db, investigator: dict, include_test: bool = True) -> dict:
 
 
 def _overview(db, investigator: dict, include_test: bool, fresh: bool) -> tuple[list, dict]:
-    """Cases and the calls of accepted users, cached for investigator_cache.CACHE_SECONDS.
-    Only for the list pages and the alert poller; fresh=True reads Firestore again."""
-    key = (id(db), investigator.get("uid"), (investigator.get("email") or "").lower(), include_test)
+    """Cases and the calls of accepted users, cached (see investigator_cache): while the Firestore
+    listeners run, new and changed call logs are applied to this list in place (_patch_overview),
+    so every shared log is not read again after each call. Only for the list pages and the alert
+    poller; fresh=True reads Firestore again."""
+    key = ("overview", id(db), investigator.get("uid"), (investigator.get("email") or "").lower(), include_test)
     hit = None if fresh else investigator_cache.get(key)
     if hit is None:
+        version = investigator_cache.version()
         cases = _cases(db, investigator, include_test)
         accepted = [c for c in cases if c["status"] == "accepted"]
         with timing.parallel():
             # each user's call logs in parallel: one round-trip time instead of one per user
             ctxs = [contextvars.copy_context() for _ in accepted]
             rows = list(_POOL.map(lambda pair: pair[0].run(_rows, db, pair[1]), zip(ctxs, accepted)))
-        hit = investigator_cache.put(key, (cases, {c["doc_id"]: r for c, r in zip(accepted, rows)}))
+        hit = investigator_cache.put(key, (cases, {c["doc_id"]: r for c, r in zip(accepted, rows)}),
+                                     if_version=version)
     return hit
+
+
+def _patch_overview(key, value, changes):
+    """Listener changes in call_logs applied to a cached overview: a new or changed log is put in
+    its owner's list (same rule as user_call_logs), a removed one is taken out. No Firestore read."""
+    cases, calls = value
+    accepted = [c for c in cases if c["status"] == "accepted"]
+    for change in changes:
+        doc = change.document
+        for c in accepted:
+            calls[c["doc_id"]] = [r for r in calls.get(c["doc_id"], []) if r["doc_id"] != doc.id]
+        if change.type.name == "REMOVED":
+            continue
+        log = plain_log(doc)
+        for c in accepted:
+            if owns_log(c["doc_id"], c["userEmail"], c["verified"], log):
+                rows = calls[c["doc_id"]] + [to_row(log)]
+                calls[c["doc_id"]] = sorted(rows, key=lambda r: str(r["timestamp"] or ""), reverse=True)
+    return value
+
+
+investigator_cache.register("call_logs", _patch_overview)
 
 
 @router.get("/investigator/requests")
@@ -302,11 +329,13 @@ def _raw_log(db, log_id: str) -> dict | None:
 
 
 def _allowed_log(db, user: dict, log_id: str) -> tuple[dict, dict]:
-    """The log and its owner's sharing record, only if that user shares with this investigator."""
-    for c in _accepted(db, user).values():
-        for row in user_call_logs(db, c["doc_id"], c["userEmail"], c["verified"]):
-            if row["doc_id"] == log_id:
-                return _raw_log(db, log_id), c
+    """The log and its owner's sharing record, only if that user shares with this investigator.
+    Reads the one log and checks its owner with the rule of user_call_logs (not every shared log)."""
+    log = _raw_log(db, log_id)
+    if log is not None:
+        for c in _accepted(db, user).values():
+            if owns_log(c["doc_id"], c["userEmail"], c["verified"], log):
+                return log, c
     raise HTTPException(status_code=404, detail="Call not found, or the user does not share it with you.")
 
 
@@ -373,11 +402,18 @@ def _case_access(db, user: dict, case_id: str) -> dict:
 
 @router.get("/investigator/cases")
 def cases(include_test: bool = True, user: dict = Depends(current_investigator)):
+    """Cached for CASE_LIST_SECONDS; dropped at once by a case action here or a change to the cases,
+    sharing or decisions (listeners). Opening a case still checks consent in Firestore."""
     db = get_db()
-    ok = _accepted(db, user)
-    out = [c | {"consent": c["user_uid"] in ok, "evidence_count": len(fx.case_evidence(db, c["case_id"])),
-                "test_seed": c.get("test_seed") is True}
-           for c in fx.list_cases(db) if include_test or c.get("test_seed") is not True]
+    key = ("cases", id(db), user.get("uid"), include_test)
+    out = investigator_cache.get(key, ttl=CASE_LIST_SECONDS)
+    if out is None:
+        version = investigator_cache.version()
+        ok = _accepted(db, user)
+        out = [c | {"consent": c["user_uid"] in ok, "evidence_count": len(fx.case_evidence(db, c["case_id"])),
+                    "test_seed": c.get("test_seed") is True}
+               for c in fx.list_cases(db) if include_test or c.get("test_seed") is not True]
+        investigator_cache.put(key, out, if_version=version)
     fx.audit(db, user, "view case list", detail=f"{len(out)} cases")
     return out
 
@@ -387,6 +423,7 @@ def new_case(body: NewCase, user: dict = Depends(current_investigator)):
     db = get_db()
     log, owner = _allowed_log(db, user, body.call_log_id)
     case = fx.open_case(db, user, owner["doc_id"], owner["userEmail"], body.call_log_id, log, body.title)
+    investigator_cache.drop("cases")
     fx.audit(db, user, "case opened", target=case["case_id"])
     return case
 
@@ -414,6 +451,7 @@ def add_evidence(case_id: str, body: NewEvidence, user: dict = Depends(current_i
     if owner["doc_id"] != case["user_uid"]:
         raise HTTPException(status_code=400, detail="This call belongs to another user.")
     e = fx.add_evidence(db, user, case_id, body.call_log_id, log)
+    investigator_cache.drop("cases")                # evidence count
     fx.audit(db, user, "evidence acquired", target=e["id"])
     return {k: v for k, v in e.items() if k != "snapshot"}
 
@@ -437,6 +475,7 @@ def case_status(case_id: str, body: StatusChange, user: dict = Depends(current_i
     db = get_db()
     _case_access(db, user, case_id)
     fx.set_status(db, user, case_id, body.status)
+    investigator_cache.drop("cases")
     fx.audit(db, user, "case status", target=case_id, detail=body.status)
     return {"status": body.status}
 

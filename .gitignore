@@ -55,3 +55,6 @@ local.properties
 *.apk
 *.aab
 *.log
+
+# --- Local test output ---
+/backend/e2e_out/

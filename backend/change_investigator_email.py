@@ -69,8 +69,8 @@ def main():
         pass
 
     grants = [d.to_dict() for d in db.collection("access_grants").where(filter=FieldFilter("granted", "==", True)).stream()]
-    to_old = sum((g.get("investigatorEmail") or "").lower() == old for g in grants)
-    to_new = sum((g.get("investigatorEmail") or "").lower() == new for g in grants)
+    to_old = sum(((g or {}).get("investigatorEmail") or "").lower() == old for g in grants)
+    to_new = sum(((g or {}).get("investigatorEmail") or "").lower() == new for g in grants)
     print(f"Users sharing now : {to_old} with the old address, {to_new} with the new address")
 
     if not a.apply:

@@ -188,7 +188,9 @@ def finish_call(call_id: str, body: FinishRequest | None = None, user: dict = De
                              body.preCallRisk.model_dump() if body and body.preCallRisk else None)
     status = record["status"]
     ref.set(record | {"timestamp": firestore.SERVER_TIMESTAMP})
-    investigator_cache.clear()          # new call: the dashboard list is out of date
+    if not investigator_cache.is_live():
+        # new call: the dashboard list is out of date (while the listeners run they add it in place)
+        investigator_cache.drop("overview")
     voip_eval.save_result(call_id, call, uid, session, result, status)
     return {"logId": ref.id, "status": status}
 

@@ -1,11 +1,33 @@
 {
-  "python.analysis.extraPaths": [
-    "./backend",
-    "./backend/app/models"
+  "files.watcherExclude": {
+    "**/venv/**": true,
+    "**/backend/data/**": true,
+    "**/backend/models/**": true,
+    "**/node_modules/**": true,
+    "**/build/**": true,
+    "**/.dart_tool/**": true,
+    "**/web-interface/vendor/**": true,
+    "**/flutter/**": true
+  },
+  "search.exclude": {
+    "**/venv": true,
+    "**/backend/data": true,
+    "**/backend/models": true,
+    "**/node_modules": true,
+    "**/build": true,
+    "**/.dart_tool": true,
+    "flutter": true
+  },
+  "files.exclude": {
+    "flutter": true
+  },
+  "python.analysis.exclude": [
+    "**/venv/**",
+    "**/backend/data/**",
+    "**/backend/models/**",
+    "**/flutter/**"
   ],
-  "python.autoComplete.extraPaths": [
-    "./backend"
-  ],
-  "python-envs.defaultEnvManager": "ms-python.python:system",
-  "dart.showTodos": false
+  "dart.analysisExcludedFolders": [
+    "flutter"
+  ]
 }

@@ -1,0 +1,87 @@
+%% Vishing Shield - system architecture as built (branch feature/voip).
+%% Phone A calls phone B inside the app; both run the same app. Phone B is drawn in detail.
+%% Arrow labels say what flows. Checked against the code; file references in docs, not here.
+flowchart TB
+    caller(["Caller"])
+    simnet["Mobile network<br/>(normal SIM call)"]
+
+    subgraph phoneA["Phone A - Vishing Shield app"]
+        appA["Flutter app<br/>(in-app call, microphone)"]
+    end
+
+    agora[("Agora RTC<br/>(cloud)")]
+
+    subgraph phoneB["Phone B - Vishing Shield app (the person protected)"]
+        direction TB
+        subgraph flutterB["Flutter (Dart)"]
+            ui["UI: home, ringing screen, in-call alert,<br/>call history, report, settings"]
+            voipB["VoIP call + detector<br/>(sends only new audio, every 2 s)"]
+            blocklist["shared_preferences<br/>blocklist, allowed numbers,<br/>silence / auto-reject switches"]
+        end
+        subgraph kotlinB["Kotlin (Android native)"]
+            css["VishingCallScreeningService<br/>+ PreCallRisk<br/>(SIM calls, while ringing)"]
+            main["MainActivity<br/>(method channel: dialler 997,<br/>block number, contacts)"]
+        end
+    end
+
+    subgraph backend["FastAPI backend (Python)"]
+        direction TB
+        ws["WebSocket /ws/detect<br/>StreamingSession"]
+        onnx["ONNX Runtime<br/>wav2vec2 v4 (VoIP profile)<br/>4 s windows every 2 s"]
+        rest["REST /api/v1<br/>voip, numbers, sharing,<br/>otp, phone, investigator"]
+        forensic["Forensics: cases, evidence SHA-256,<br/>custody / audit hash chains,<br/>PDF report (ReportLab)"]
+        live["Live updates<br/>(Firestore listener,<br/>in-memory changes)"]
+    end
+
+    subgraph firebase["Firebase (Google cloud)"]
+        auth[("Firebase Auth")]
+        fs[("Cloud Firestore<br/>voip_calls, call_logs, users,<br/>scam_numbers, cases, evidence,<br/>custody, audit_log, consent")]
+    end
+
+    smtp["Email (SMTP)"]
+
+    subgraph dash["PHP investigator dashboard"]
+        php["PHP pages: calls, cases, custody,<br/>audit, blocklist, permissions<br/>(no direct Firestore access)"]
+    end
+    inv(["Investigator<br/>(web browser)"])
+
+    %% ---------- SIM calls: pre-call risk only (no voice check on SIM calls)
+    caller -- "SIM call: caller number" --> simnet
+    simnet -- "incoming number" --> css
+    blocklist -. "blocklist, allowed numbers,<br/>switches (read)" .-> css
+    css -- "ring / silence / reject<br/>+ pre-call risk (Low/Medium/High)" --> ui
+    css -- "blocked / rejected call log" --> fs
+    ui -- "answered SIM call log<br/>(pre-call risk, not analysed)" --> fs
+    ui -- "Call 997 / block number" --> main
+
+    %% ---------- in-app calls
+    appA -- "call request (voip_calls: ringing)" --> fs
+    fs -- "incoming call, accept / end status" --> voipB
+    appA <-- "voice (Opus)" --> agora
+    agora -- "remote audio: 16 kHz mono<br/>16-bit PCM frames" --> voipB
+    voipB -- "16 kHz int16 audio frames,<br/>network stats (loss, MOS)" --> ws
+    ws --> onnx
+    onnx -- "window score" --> ws
+    ws -- "risk updates, alert, call verdict<br/>(AI likely / Human likely / Uncertain)" --> voipB
+    voipB -- "verdict, red alert" --> ui
+    voipB -- "token request, pre-call check,<br/>call finished" --> rest
+    rest -- "Agora token, pre-call risk of number" --> voipB
+    rest -- "VoIP call log + risk timeline<br/>(Admin SDK)" --> fs
+
+    %% ---------- accounts, sharing, blocklist sync
+    ui -- "sign-in (email OTP, phone number)" --> auth
+    auth -- "ID token" --> ui
+    ui -- "ID token on every request;<br/>scam report, sharing consent, OTP" --> rest
+    rest -- "blocklist sync (number + case ID),<br/>on open and daily" --> blocklist
+    rest -- "verify ID tokens,<br/>check investigator password" --> auth
+    rest -- "OTP / login codes" --> smtp
+    ui -- "call history (read)" --> fs
+
+    %% ---------- investigator side
+    inv -- "login (password + MFA),<br/>actions, case notes" --> php
+    php -- "pages, PDF report download" --> inv
+    php -- "REST (curl): case data, calls,<br/>blocklist add / unblock, report.pdf" --> rest
+    php -- "poll every 20 s:<br/>what changed" --> live
+    rest --> forensic
+    forensic -- "cases, evidence, custody,<br/>audit, scam_numbers (Admin SDK)" --> fs
+    fs -- "call_logs, consent changes" --> live

@@ -4,9 +4,10 @@ Real-time investigator dashboard.
 One Firestore listener (on_snapshot) per collection the dashboard shows, started once per backend
 process when the first dashboard connects, and shared by every open dashboard. When a collection
 changes, the hub:
-  1. clears investigator_cache, so the next dashboard request reads fresh data, and
-  2. pushes a small event to every open dashboard over Server-Sent Events
-     (GET /api/v1/investigator/events).
+  1. tells investigator_cache: new and changed call logs are applied to the cached call lists in
+     place (no Firestore read); other collections drop only the cached lists they feed, and
+  2. records the change for the dashboard's 20 s check (GET /api/v1/investigator/changes) and
+     pushes it to Server-Sent Events subscribers (GET /api/v1/investigator/events).
 
 The events carry only the collection name and how many documents were added, changed or removed:
 no call data. The page then reloads its own content through the normal endpoints, which do the
@@ -14,14 +15,20 @@ access checks. So no page view polls Firestore, and an event can never show an i
 they are not allowed to see.
 
 Append-only logs (audit_log, custody) are listened to from the moment the listener starts (their
-"at" field), so starting a listener does not read the whole history. The other collections are
+"at" field), and call_logs from NEW_LOGS_MARGIN before it (their server "timestamp"; a log is written
+once), so starting a listener does not read the whole history. The other collections are small and
 listened to in full: Firestore delivers their current documents once at start (billed as reads),
 then only the changes.
+
+Records that only say someone looked at something (audit "view ...", custody "case viewed") are not
+passed on: every dashboard page writes one, so passing them on made each open tab reload itself
+(and read every shared call log) every 20 s, for ever.
 """
 import asyncio
 import logging
 import threading
 from collections import Counter, deque
+from datetime import timedelta
 
 from google.cloud.firestore_v1.base_query import FieldFilter
 
@@ -32,7 +39,7 @@ logger = logging.getLogger("vishing-api.live")
 
 # collection -> (topic the dashboard reacts to, field for "new entries only" or None for all)
 COLLECTIONS = {
-    "call_logs": ("calls", None),
+    "call_logs": ("calls", "timestamp"),
     "access_grants": ("requests", None),
     "investigator_decisions": ("requests", None),
     "phone_index": ("requests", None),          # verified-number badges on the user list
@@ -44,6 +51,22 @@ COLLECTIONS = {
 
 
 RECENT = 500      # changes kept in memory for GET /investigator/changes
+NEW_LOGS_MARGIN = timedelta(minutes=10)    # call_logs: also logs written just before the listener started
+TIMESTAMP_FIELDS = {"timestamp"}           # Firestore timestamps; other "new only" fields are UTC ISO strings
+
+
+def _only_views(name: str, changes) -> bool:
+    """All changes are 'someone looked' records (written by every dashboard page view)."""
+    if name not in ("audit_log", "custody") or not changes:
+        return False
+    try:
+        for c in changes:
+            action = ((c.document.to_dict() or {}).get("action") or "")
+            if not (action.startswith("view ") or action == "case viewed"):
+                return False
+        return True
+    except Exception:
+        return False
 
 
 class Hub:
@@ -64,11 +87,12 @@ class Hub:
             if self._started:
                 return
             self._started = True
-        since = utc_iso(utc_now())
+        now = utc_now()
         for name, (_topic, new_only_field) in self.collections.items():
             try:
                 query = db.collection(name)
                 if new_only_field:
+                    since = now - NEW_LOGS_MARGIN if new_only_field in TIMESTAMP_FIELDS else utc_iso(now)
                     query = query.where(filter=FieldFilter(new_only_field, ">=", since))
                 self._watches.append(query.on_snapshot(
                     lambda docs, changes, read_time, name=name: self.on_snapshot(name, changes)))
@@ -105,8 +129,10 @@ class Hub:
             return
         if not changes:
             return
+        investigator_cache.changed(name, changes)
+        if _only_views(name, changes):
+            return
         kinds = Counter(getattr(getattr(c, "type", None), "name", "MODIFIED").lower() for c in changes)
-        investigator_cache.clear()
         self.publish({"topic": self.collections[name][0], "collection": name, "changes": dict(kinds)})
 
     # ------------------------------------------------------------ subscribers (open dashboards)

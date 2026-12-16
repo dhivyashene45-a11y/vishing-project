@@ -236,3 +236,67 @@ def test_call_list_is_cached_but_access_changes_show_at_once(world):
     client.post("/api/v1/sharing", json={"granted": False}, headers={"Authorization": "Bearer good:alice"})
     assert calls() == []
     assert client.get("/api/v1/investigator/calls/a1", headers=INV).status_code == 404
+
+
+# ---------------------------------------------------------------- Firestore reads (Spark quota)
+def _count_reads(monkeypatch):
+    """Counts documents read through the fake Firestore (queries: documents returned, at least 1)."""
+    import fake_firestore
+    n = {"call_logs": 0, "all": 0}
+    stream = fake_firestore.Query.stream
+
+    def counted(self, transaction=None):
+        got = list(stream(self, transaction))
+        n["all"] += max(len(got), 1)
+        if self.name == "call_logs":
+            n["call_logs"] += max(len(got), 1)
+        return iter(got)
+    monkeypatch.setattr(fake_firestore.Query, "stream", counted)
+    return n
+
+
+def _listener_change(kind, doc_id, data):
+    from types import SimpleNamespace
+    from fake_firestore import Snap
+    return SimpleNamespace(type=SimpleNamespace(name=kind), document=Snap(doc_id, data))
+
+
+def test_new_call_logs_reach_the_cached_list_without_reading_every_log(world, monkeypatch):
+    from app.services import investigator_cache
+    share_and_accept("alice")
+    calls = lambda: [r["doc_id"] for r in client.get("/api/v1/investigator/calls", headers=INV).json()]
+    assert calls() == ["a1"]
+    reads = _count_reads(monkeypatch)
+    later = VOIP_LOG | {"timestamp": T0 + timedelta(hours=1)}
+    investigator_cache.changed("call_logs", [_listener_change("ADDED", "a2", later),
+                                             _listener_change("ADDED", "b2", {"ownerUid": "bob"})])
+    assert calls() == ["a2", "a1"]                       # newest first; bob does not share
+    investigator_cache.changed("call_logs", [_listener_change("REMOVED", "a1", VOIP_LOG)])
+    assert calls() == ["a2"]
+    assert reads["call_logs"] == 0                       # applied in place, nothing read again
+
+
+def test_opening_a_call_reads_that_log_only(world, monkeypatch):
+    share_and_accept("alice")
+    old = {k: v for k, v in VOIP_LOG.items() if k != "ownerUid"}     # saved before ownerUid existed
+    world.store["call_logs"]["old1"] = old
+    world.store["call_logs"]["b1"]["userEmail"] = "bob@x.org"
+    reads = _count_reads(monkeypatch)
+    assert client.get("/api/v1/investigator/calls/a1", headers=INV).status_code == 200
+    assert client.get("/api/v1/investigator/calls/old1", headers=INV).status_code == 200   # matched by email
+    assert client.get("/api/v1/investigator/calls/b1", headers=INV).status_code == 404     # bob does not share
+    assert client.get("/api/v1/investigator/calls/nope", headers=INV).status_code == 404
+    assert reads["call_logs"] == 0                       # no query over the call logs, only document reads
+
+
+def test_case_list_is_cached_and_a_case_action_shows_at_once(world, monkeypatch):
+    share_and_accept("alice")
+    ids = lambda: [c["case_id"] for c in client.get("/api/v1/investigator/cases", headers=INV).json()]
+    assert ids() == []
+    world.store.setdefault("cases", {})["VS-2026-9999"] = {"title": "x", "user_uid": "alice", "status": "open",
+                                                          "created_at": "2026-12-01T00:00:00Z"}
+    reads = _count_reads(monkeypatch)
+    assert ids() == []                                    # from memory (60 s)
+    assert reads["all"] == 0
+    cid = client.post("/api/v1/investigator/cases", json={"call_log_id": "a1"}, headers=INV).json()["case_id"]
+    assert sorted(ids()) == sorted([cid, "VS-2026-9999"])  # the new case dropped the cached list

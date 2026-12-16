@@ -155,3 +155,14 @@ def test_phone_cannot_lower_the_server_precheck():
     assert merged["level"] == "high" and merged["reasons"] == server["reasons"]
     merged = voip.merge_shown_precheck(pn.precheck(True, 0), {"level": "medium", "reasons": ["Not in your contacts."]})
     assert merged["level"] == "medium" and merged["reasons"][-1] == "Not in your contacts."
+
+
+def test_blocklist_is_cached_and_block_unblock_show_at_once(world):
+    flagged = lambda: [n["number"] for n in client.get("/api/v1/numbers/flagged", headers=ALICE).json()["numbers"]]
+    assert flagged() == []
+    world.store["scam_numbers"]["+60166666666"] = {"number": "+60166666666", "active": True, "blockedAt": T0}
+    assert flagged() == []                                # read at most once a minute
+    assert block().status_code == 200                     # a block drops the cached list
+    assert sorted(flagged()) == ["+60155555555", "+60166666666"]
+    assert client.post("/api/v1/investigator/blocklist/+60155555555/unblock", json={}, headers=INV).status_code == 200
+    assert flagged() == ["+60166666666"]

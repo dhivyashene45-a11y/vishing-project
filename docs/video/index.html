@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vishing Shield - how it works (video scenes)</title>
+<!-- Every frame is drawn by render(t). render.py steps t and screenshots each frame.
+     Open this file in a browser to preview: it plays in real time (no sound). -->
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: #000; }
+  body { font-family: "Segoe UI", system-ui, sans-serif; color: #fff; }
+  #stage { position: absolute; inset: 0; overflow: hidden;
+    background: radial-gradient(1200px 700px at 20% 10%, #1a2150 0%, transparent 60%),
+                radial-gradient(900px 600px at 90% 100%, #2a1550 0%, transparent 60%), #0b0e1a; }
+  #grid { position: absolute; inset: 0; opacity: .07;
+    background-image: linear-gradient(#818CF8 1px, transparent 1px), linear-gradient(90deg, #818CF8 1px, transparent 1px);
+    background-size: 60px 60px; }
+  .scene { position: absolute; inset: 0; display: none; }
+  .abs { position: absolute; }
+  .center { display: flex; align-items: center; justify-content: center; }
+  .muted { color: #94A3B8; }
+
+  /* header and captions */
+  #brand { position: absolute; left: 48px; top: 36px; display: flex; align-items: center; gap: 14px; font-size: 26px; font-weight: 600; z-index: 5; }
+  #chip { position: absolute; right: 48px; top: 40px; padding: 8px 22px; border-radius: 30px; border: 2px solid #3949AB;
+    background: rgba(26,35,126,.45); font-size: 22px; color: #C7D2FE; z-index: 5; }
+  #caption { position: absolute; left: 50%; bottom: 40px; translate: -50% 0; max-width: 1500px; padding: 14px 34px;
+    border-radius: 14px; background: rgba(0,0,0,.72); font-size: 32px; line-height: 1.35; text-align: center; z-index: 6; }
+  #fade { position: absolute; inset: 0; background: #000; pointer-events: none; z-index: 9; }
+
+  /* phone */
+  .phone { position: absolute; width: 400px; height: 820px; border-radius: 58px; background: #05060a;
+    border: 3px solid #2b3150; box-shadow: 0 40px 90px rgba(0,0,0,.65); scale: .88; transform-origin: 50% 0; }
+  .phone .screen { position: absolute; inset: 12px; border-radius: 46px; background: #121212; overflow: hidden; }
+  .phone .notch { position: absolute; top: 14px; left: 50%; translate: -50% 0; width: 110px; height: 26px; border-radius: 14px; background: #05060a; z-index: 3; }
+  .scr { position: absolute; inset: 0; padding: 64px 26px 26px; }
+  .bar { height: 54px; display: flex; align-items: center; font-size: 22px; font-weight: 600; border-bottom: 1px solid #1E293B; margin: -10px -26px 18px; padding: 0 26px; background: #1A237E; }
+  .pill { display: inline-block; padding: 5px 16px; border-radius: 20px; border: 2px solid; font-weight: 700; font-size: 18px; }
+  .btnrow { position: absolute; left: 0; right: 0; bottom: 60px; display: flex; justify-content: space-around; }
+  .round { width: 84px; height: 84px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+  .card { background: #111625; border: 1px solid #1E293B; border-radius: 16px; }
+  .box { width: 44px; height: 56px; border: 2px solid #3949AB; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 700; }
+  .rowline { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-bottom: 1px solid #1E293B; font-size: 17px; }
+
+  /* big cards and text */
+  .bigcard { position: absolute; background: rgba(17,22,37,.92); border: 2px solid #1E293B; border-radius: 26px; padding: 34px; box-shadow: 0 20px 60px rgba(0,0,0,.45); }
+  h1 { font-size: 110px; font-weight: 800; letter-spacing: -2px; }
+  h2 { font-size: 40px; font-weight: 700; }
+  h3 { font-size: 30px; font-weight: 700; }
+  .bullet { display: flex; gap: 22px; align-items: flex-start; font-size: 32px; line-height: 1.3; margin-bottom: 34px; }
+  .num { flex: none; width: 54px; height: 54px; border-radius: 50%; background: #3949AB; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 28px; }
+  .tag { font-size: 22px; color: #94A3B8; font-weight: 400; display: block; margin-top: 6px; }
+  .mono { font-family: Consolas, "Cascadia Mono", monospace; }
+
+  /* dashboard */
+  .browser { position: absolute; border-radius: 16px; overflow: hidden; background: #0f172a; border: 2px solid #334155; box-shadow: 0 30px 80px rgba(0,0,0,.6); }
+  .browser .top { height: 46px; background: #1e293b; display: flex; align-items: center; gap: 10px; padding: 0 18px; }
+  .dot { width: 14px; height: 14px; border-radius: 50%; }
+  .url { margin-left: 20px; flex: 1; height: 28px; border-radius: 8px; background: #0f172a; color: #94A3B8; font-size: 16px; display: flex; align-items: center; padding: 0 14px; }
+  .side { position: absolute; left: 0; top: 46px; bottom: 0; width: 260px; background: #020617; padding: 22px 16px; }
+  .side .it { padding: 11px 14px; border-radius: 8px; font-size: 18px; color: #94A3B8; margin-bottom: 4px; }
+  .side .it.on { background: #312e81; color: #fff; }
+  .main { position: absolute; left: 260px; right: 0; top: 46px; bottom: 0; padding: 30px; }
+  table { border-collapse: collapse; width: 100%; font-size: 19px; }
+  th { text-align: left; color: #94A3B8; font-weight: 600; padding: 12px 10px; border-bottom: 2px solid #334155; }
+  td { padding: 14px 10px; border-bottom: 1px solid #1e293b; }
+  .hash { display: inline-block; padding: 14px 18px; border-radius: 12px; background: #111625; border: 2px solid #3949AB; font-size: 17px; width: 260px; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="grid"></div>
+
+  <div id="brand"><svg width="44" height="48" viewBox="0 0 100 100"><use href="#shieldSym"/></svg>Vishing Shield</div>
+  <div id="chip">-</div>
+
+  <svg width="0" height="0" style="position:absolute">
+    <defs>
+      <linearGradient id="sg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366F1"/><stop offset="1" stop-color="#1A237E"/></linearGradient>
+      <symbol id="shieldSym" viewBox="0 0 100 100">
+        <path d="M50 4 L90 19 V47 C90 72 72 88 50 97 C28 88 10 72 10 47 V19 Z" fill="url(#sg)" stroke="#A5B4FC" stroke-width="3"/>
+        <g stroke="#fff" stroke-width="6" stroke-linecap="round">
+          <line x1="30" y1="44" x2="30" y2="58"/><line x1="40" y1="34" x2="40" y2="68"/><line x1="50" y1="26" x2="50" y2="74"/>
+          <line x1="60" y1="36" x2="60" y2="66"/><line x1="70" y1="45" x2="70" y2="57"/>
+        </g>
+      </symbol>
+      <symbol id="icPhone" viewBox="0 0 24 24"><path fill="currentColor" d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1A17 17 0 0 1 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1z"/></symbol>
+      <symbol id="icMobile" viewBox="0 0 24 24"><path fill="currentColor" d="M17 1H7a2 2 0 0 0-2 2v18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3a2 2 0 0 0-2-2zm0 18H7V5h10v14z"/></symbol>
+      <symbol id="icServer" viewBox="0 0 24 24"><path fill="currentColor" d="M3 3h18v7H3zm0 11h18v7H3zM6 6v1h2V6zm0 11v1h2v-1z"/></symbol>
+      <symbol id="icMonitor" viewBox="0 0 24 24"><path fill="currentColor" d="M21 3H3a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h7v2H8v2h8v-2h-2v-2h7a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 13H3V5h18z"/></symbol>
+      <symbol id="icCheck" viewBox="0 0 24 24"><path fill="currentColor" d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></symbol>
+      <symbol id="icWarn" viewBox="0 0 24 24"><path fill="currentColor" d="M1 21h22L12 2zm12-3h-2v-2h2zm0-4h-2v-4h2z"/></symbol>
+      <symbol id="icBlock" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM4 12a8 8 0 0 1 12.9-6.3L5.7 16.9A8 8 0 0 1 4 12zm8 8a8 8 0 0 1-4.9-1.7L18.3 7.1A8 8 0 0 1 12 20z"/></symbol>
+      <symbol id="icCloud" viewBox="0 0 24 24"><path fill="currentColor" d="M19.4 10A7.5 7.5 0 0 0 5.3 8 6 6 0 0 0 6 20h13a5 5 0 0 0 .4-10z"/></symbol>
+      <symbol id="icBell" viewBox="0 0 24 24"><path fill="currentColor" d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11c0-3.1-1.6-5.6-4.5-6.3V4a1.5 1.5 0 0 0-3 0v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1z"/></symbol>
+      <symbol id="icFolder" viewBox="0 0 24 24"><path fill="currentColor" d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8z"/></symbol>
+      <symbol id="icLock" viewBox="0 0 24 24"><path fill="currentColor" d="M18 8h-1V6A5 5 0 0 0 7 6v2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2zM9 6a3 3 0 0 1 6 0v2H9z"/></symbol>
+      <symbol id="icEnd" viewBox="0 0 24 24"><path fill="currentColor" d="M12 9c-1.6 0-3.2.3-4.6.7v3.1c0 .4-.2.7-.6.9-1 .5-1.9 1.1-2.7 1.8-.2.2-.4.3-.7.3s-.5-.1-.7-.3L.3 13.1A1 1 0 0 1 0 12.4c0-.3.1-.5.3-.7A17 17 0 0 1 12 7c4.6 0 8.7 1.8 11.7 4.7.2.2.3.4.3.7s-.1.5-.3.7l-2.5 2.4c-.2.2-.4.3-.7.3s-.5-.1-.7-.3c-.8-.7-1.7-1.3-2.7-1.8-.3-.2-.6-.5-.6-.9V9.7A15 15 0 0 0 12 9z"/></symbol>
+    </defs>
+  </svg>
+
+  <!-- 1 TITLE -->
+  <div class="scene" id="s-title">
+    <svg id="t-shield" class="abs" style="left:810px;top:150px" width="300" height="300" viewBox="0 0 100 100"><use href="#shieldSym"/></svg>
+    <h1 id="t-h" class="abs" style="left:0;right:0;top:470px;text-align:center">Vishing Shield</h1>
+    <div id="t-sub" class="abs muted" style="left:0;right:0;top:620px;text-align:center;font-size:40px">Protection from scam calls and AI-generated voices</div>
+    <div id="t-wave" class="abs center" style="left:560px;width:800px;top:720px;height:140px;gap:8px"></div>
+  </div>
+
+  <!-- 2 PARTS -->
+  <div class="scene" id="s-parts">
+    <h2 id="p-h" class="abs" style="left:0;right:0;top:140px;text-align:center;font-size:56px">Three parts working together</h2>
+    <div id="p-c0" class="bigcard" style="left:150px;top:260px;width:480px;height:400px">
+      <svg width="90" height="90" style="color:#818CF8"><use href="#icMobile"/></svg>
+      <h3 style="margin:18px 0 10px">Mobile app</h3>
+      <div class="muted" style="font-size:24px;line-height:1.45">Flutter, Android<br>Warnings while it rings, protected calls, call history, reports</div>
+    </div>
+    <div id="p-c1" class="bigcard" style="left:720px;top:260px;width:480px;height:400px">
+      <svg width="90" height="90" style="color:#F59E0B"><use href="#icServer"/></svg>
+      <h3 style="margin:18px 0 10px">Backend server</h3>
+      <div class="muted" style="font-size:24px;line-height:1.45">FastAPI, Python<br>wav2vec2 AI-voice model (ONNX), call logs, forensics</div>
+    </div>
+    <div id="p-c2" class="bigcard" style="left:1290px;top:260px;width:480px;height:400px">
+      <svg width="90" height="90" style="color:#10B981"><use href="#icMonitor"/></svg>
+      <h3 style="margin:18px 0 10px">Investigator dashboard</h3>
+      <div class="muted" style="font-size:24px;line-height:1.45">PHP, web browser<br>Shared calls, cases, evidence, blocklist</div>
+    </div>
+    <div id="p-base" class="abs center" style="left:150px;width:1620px;top:720px;height:110px;gap:40px;font-size:26px">
+      <div class="card center" style="flex:1;height:100%;gap:16px"><b style="color:#F59E0B">Firebase</b><span class="muted">sign-in (Auth) and data (Firestore)</span></div>
+      <div class="card center" style="flex:1;height:100%;gap:16px"><b style="color:#818CF8">Agora</b><span class="muted">voice for in-app calls</span></div>
+    </div>
+  </div>
+
+  <!-- 3 SETUP -->
+  <div class="scene" id="s-setup">
+    <div class="phone" style="left:300px;top:150px"><div class="screen">
+      <div class="scr" id="u-a">
+        <div class="bar">Sign in</div>
+        <div style="font-size:26px;font-weight:700;margin:20px 0 10px">Check your email</div>
+        <div class="muted" style="font-size:18px;margin-bottom:28px">We sent a 6-digit code to your email address.</div>
+        <div id="u-boxes" style="display:flex;gap:8px"></div>
+        <div style="margin-top:40px;height:56px;border-radius:12px;background:#6366F1" class="center"><b style="font-size:20px">Verify</b></div>
+      </div>
+      <div class="scr" id="u-b">
+        <div class="bar">Your phone number</div>
+        <div class="muted" style="font-size:18px;margin:16px 0 18px">Other users call you by this number.</div>
+        <div class="card" style="padding:16px 18px;font-size:26px" id="u-num">+60 12-345 6789</div>
+        <div class="muted" style="font-size:17px;margin:20px 0 10px">SMS code</div>
+        <div id="u-sms" class="mono" style="font-size:30px;letter-spacing:10px">------</div>
+        <div id="u-ver" style="margin-top:30px"><span class="pill" style="color:#10B981;border-color:#10B981">&#10003; Verified number</span></div>
+      </div>
+      <div class="scr" id="u-c">
+        <div style="text-align:right;color:#818CF8;font-size:18px">Skip</div>
+        <svg width="60" height="60" style="color:#818CF8;margin-top:10px"><use href="#icBell"/></svg>
+        <div style="font-size:26px;font-weight:700;margin:12px 0 14px">Before you answer</div>
+        <div class="muted" style="font-size:16px;line-height:1.4;margin-bottom:18px">When an unknown number calls, Vishing Shield checks the number and shows an alert while the phone rings.</div>
+        <div style="display:flex;gap:10px;align-items:center;margin-bottom:12px"><span class="pill" style="color:#10B981;border-color:#10B981;width:100px;text-align:center">LOW</span><span class="muted" style="font-size:14px">No warning signs.</span></div>
+        <div style="display:flex;gap:10px;align-items:center;margin-bottom:12px"><span class="pill" style="color:#F59E0B;border-color:#F59E0B;width:100px;text-align:center">MEDIUM</span><span class="muted" style="font-size:14px">Something is unusual.</span></div>
+        <div style="display:flex;gap:10px;align-items:center"><span class="pill" style="color:#EF4444;border-color:#EF4444;width:100px;text-align:center">HIGH</span><span class="muted" style="font-size:14px">This number looks risky.</span></div>
+      </div>
+    </div><div class="notch"></div></div>
+    <div class="abs" style="left:880px;top:250px;width:900px">
+      <div class="bullet" id="u-l0"><div class="num">1</div><div>Sign in with a code sent to your email<span class="tag">No password to remember</span></div></div>
+      <div class="bullet" id="u-l1"><div class="num">2</div><div>Verify your phone number by SMS<span class="tag">Firebase Phone Auth. People call you by this number.</span></div></div>
+      <div class="bullet" id="u-l2"><div class="num">3</div><div>A short tutorial on first launch<span class="tag">3 screens, skippable, opens again from Settings</span></div></div>
+    </div>
+  </div>
+
+  <!-- 4 PRE-CALL RISK -->
+  <div class="scene" id="s-precall">
+    <div class="phone" id="r-phone" style="left:220px;top:150px"><div class="screen" style="background:linear-gradient(#1a2150,#121212)">
+      <div class="scr" style="text-align:center;padding-top:150px">
+        <div class="muted" style="font-size:20px">Incoming call</div>
+        <div style="font-size:36px;font-weight:700;margin:12px 0 6px">+44 7700 900123</div>
+        <div class="muted" style="font-size:18px">Mobile (SIM call)</div>
+        <svg id="r-ring" width="110" height="110" style="color:#fff;margin-top:70px"><use href="#icPhone"/></svg>
+        <div class="btnrow"><div class="round" style="background:#EF4444"><svg width="44" height="44"><use href="#icEnd"/></svg></div><div class="round" style="background:#10B981"><svg width="40" height="40"><use href="#icPhone"/></svg></div></div>
+      </div>
+      <div id="r-note" class="abs" style="left:14px;right:14px;top:56px;padding:16px;border-radius:18px;background:#1E1E1E;border:2px solid #EF4444;z-index:2">
+        <div style="font-size:15px;color:#94A3B8">Vishing Shield</div>
+        <div style="font-size:21px;font-weight:700;color:#EF4444;margin:4px 0 6px">Number risk: HIGH</div>
+        <div style="font-size:15px;line-height:1.35">This number looks risky. If you answer, don't share personal details or codes.</div>
+      </div>
+    </div><div class="notch"></div></div>
+
+    <div id="r-panel" class="bigcard" style="left:760px;top:150px;width:1000px;height:740px">
+      <h2 style="margin-bottom:6px">Pre-call risk score</h2>
+      <div class="muted" style="font-size:22px;margin-bottom:24px">Worked out on the phone while it rings</div>
+      <div id="r-rows"></div>
+      <div style="position:relative;margin-top:30px;height:44px;border-radius:22px;overflow:hidden;display:flex">
+        <div style="flex:30;background:rgba(16,185,129,.3)"></div><div style="flex:30;background:rgba(245,158,11,.3)"></div><div style="flex:40;background:rgba(239,68,68,.3)"></div>
+        <div id="r-fill" class="abs" style="left:0;top:0;bottom:0;background:linear-gradient(90deg,#10B981,#10B981 25%,#F59E0B 40%,#F59E0B 52%,#EF4444 65%);background-size:932px 100%"></div>
+      </div>
+      <div style="position:relative;height:34px;font-size:18px" class="muted">
+        <span class="abs" style="left:0">0</span><span class="abs" style="left:30%;translate:-50% 0">30</span><span class="abs" style="left:60%;translate:-50% 0">60</span><span class="abs" style="right:0">100</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:24px;margin-top:12px">
+        <div style="font-size:30px">Score <b id="r-score">0</b></div>
+        <span id="r-level" class="pill" style="font-size:30px;padding:8px 30px">LOW</span>
+      </div>
+      <div class="muted" style="font-size:19px;margin-top:22px;line-height:1.5">Other signals: hidden number +25, unusual format +10, flagged by investigator +60.<br>Optional settings: silence or auto-reject HIGH-risk calls (off by default).</div>
+    </div>
+  </div>
+
+  <!-- 5 VOIP -->
+  <div class="scene" id="s-voip">
+    <svg id="v-svg" class="abs" style="left:0;top:0" width="1920" height="1080">
+      <path id="v-path" d="M520 520 C 700 300, 820 300, 960 330 C 1100 300, 1220 300, 1400 520" fill="none" stroke="#3949AB" stroke-width="5" stroke-dasharray="14 12"/>
+      <g id="v-dots"></g>
+    </svg>
+    <div class="phone" style="left:120px;top:170px;scale:.8"><div class="screen">
+      <div class="scr" id="v-a1"><div class="bar">Call</div>
+        <div class="muted" style="font-size:18px;margin:10px 0">Call a Vishing Shield user</div>
+        <div class="card" style="padding:16px;font-size:26px">+60 12-345 6789</div>
+        <div class="center" style="margin-top:40px"><div class="round" style="background:#10B981"><svg width="40" height="40"><use href="#icPhone"/></svg></div></div>
+      </div>
+      <div class="scr" id="v-a2" style="text-align:center;padding-top:150px">
+        <div class="muted" style="font-size:20px" id="v-a2s">Calling...</div>
+        <div style="font-size:30px;font-weight:700;margin:10px 0">Aisyah</div>
+        <div class="muted" style="font-size:20px">+60 12-345 6789</div>
+        <div class="btnrow"><div class="round" style="background:#EF4444"><svg width="44" height="44"><use href="#icEnd"/></svg></div></div>
+      </div>
+    </div><div class="notch"></div></div>
+    <div class="phone" style="left:1400px;top:170px;scale:.8"><div class="screen">
+      <div class="scr" id="v-b0" style="text-align:center;padding-top:200px"><svg width="120" height="120" viewBox="0 0 100 100"><use href="#shieldSym"/></svg><div class="muted" style="font-size:20px;margin-top:16px">Protection on</div></div>
+      <div class="scr" id="v-b1" style="text-align:center;padding-top:120px">
+        <div class="muted" style="font-size:20px">Incoming protected call</div>
+        <div style="font-size:30px;font-weight:700;margin:10px 0">+60 11-2233 4455</div>
+        <span class="pill" style="color:#10B981;border-color:#10B981;font-size:16px">Verified number</span>
+        <div style="margin-top:22px;font-size:22px;font-weight:700;color:#10B981">Number risk: LOW</div>
+        <div class="btnrow"><div class="round" style="background:#EF4444"><svg width="44" height="44"><use href="#icEnd"/></svg></div><div class="round" style="background:#10B981"><svg width="40" height="40"><use href="#icPhone"/></svg></div></div>
+      </div>
+      <div class="scr" id="v-b2" style="text-align:center;padding-top:150px">
+        <div class="muted" style="font-size:20px">Protected call 00:03</div>
+        <div style="font-size:30px;font-weight:700;margin:10px 0">+60 11-2233 4455</div>
+        <div style="margin-top:30px;color:#94A3B8;font-size:20px">Checking the voice...</div>
+        <div class="btnrow"><div class="round" style="background:#EF4444"><svg width="44" height="44"><use href="#icEnd"/></svg></div></div>
+      </div>
+    </div><div class="notch"></div></div>
+    <div class="abs center" style="left:148px;width:344px;top:850px;font-size:24px" id="v-la">Phone A: the caller</div>
+    <div class="abs center" style="left:1428px;width:344px;top:850px;font-size:24px" id="v-lb">Phone B: you</div>
+    <div id="v-cloud" class="abs" style="left:860px;top:200px;width:200px;text-align:center">
+      <svg width="200" height="130" style="color:#3949AB"><use href="#icCloud"/></svg>
+      <div style="font-size:30px;font-weight:700;margin-top:-6px">Agora</div><div class="muted" style="font-size:20px">voice (Opus)</div>
+    </div>
+    <div id="v-sim" class="bigcard" style="left:660px;top:530px;width:600px;padding:26px">
+      <div style="display:flex;gap:18px;align-items:center;font-size:24px;margin-bottom:16px"><svg width="40" height="40" style="color:#EF4444;flex:none"><use href="#icBlock"/></svg><div>SIM call held to the ear: Android gives the audio only to system apps</div></div>
+      <div style="display:flex;gap:18px;align-items:center;font-size:24px"><svg width="40" height="40" style="color:#10B981;flex:none"><use href="#icCheck"/></svg><div>In-app call: the app receives the caller's voice digitally</div></div>
+    </div>
+    <div id="v-fs" class="abs card center" style="left:700px;top:800px;width:520px;height:76px;font-size:22px;gap:12px"><b style="color:#F59E0B">Firestore</b><span class="muted">voip_calls:</span><span id="v-st" class="mono">ringing</span></div>
+  </div>
+
+  <!-- 6 PIPELINE -->
+  <div class="scene" id="s-pipeline">
+    <div id="q-phone" class="bigcard" style="left:110px;top:170px;width:430px;height:330px">
+      <svg width="60" height="60" style="color:#818CF8"><use href="#icMobile"/></svg>
+      <h3 style="margin:12px 0 8px">Phone B</h3>
+      <div class="muted" style="font-size:22px;line-height:1.45">Caller's decoded voice from Agora<br>16 kHz, mono, 16-bit<br>Your own microphone is never checked</div>
+    </div>
+    <div id="q-ws" class="abs" style="left:560px;top:260px;width:600px;text-align:center">
+      <div style="font-size:24px;font-weight:600">WebSocket /ws/detect</div>
+      <div class="muted" style="font-size:20px">newest 2 s, every 2 s, with the Firebase ID token</div>
+      <div style="position:relative;height:60px;margin-top:16px">
+        <div class="abs" style="left:0;right:20px;top:28px;height:4px;background:#3949AB"></div>
+        <div class="abs" style="right:0;top:18px;width:0;height:0;border-left:24px solid #3949AB;border-top:12px solid transparent;border-bottom:12px solid transparent"></div>
+        <div id="q-chunks"></div>
+      </div>
+      <div style="position:relative;height:60px">
+        <div class="abs" style="left:20px;right:0;top:28px;height:4px;background:#10B981"></div>
+        <div class="abs" style="left:0;top:18px;width:0;height:0;border-right:24px solid #10B981;border-top:12px solid transparent;border-bottom:12px solid transparent"></div>
+        <div class="abs" style="left:0;right:0;top:-6px;font-size:18px;color:#10B981" id="q-back">risk update, call verdict</div>
+      </div>
+    </div>
+    <div id="q-be" class="bigcard" style="left:1180px;top:150px;width:630px;height:370px;padding:26px">
+      <h3 style="margin-bottom:16px">Backend</h3>
+      <div id="q-g0" class="card" style="padding:14px 18px;margin-bottom:12px;font-size:21px"><b>Speech gate</b><span class="muted"> skips quiet audio, noise, packet loss</span></div>
+      <div id="q-g1" class="card" style="padding:14px 18px;margin-bottom:12px;font-size:21px"><b>wav2vec2 model v4</b><span class="muted"> (ONNX) scores each 4 s window</span></div>
+      <div id="q-g2" class="card" style="padding:14px 18px;font-size:21px"><b>Call score</b><span class="muted"> median of the good windows</span></div>
+    </div>
+    <div class="abs" style="left:110px;top:600px;width:1700px;height:300px">
+      <div class="muted" style="font-size:22px;margin-bottom:10px">Caller's voice: 4-second windows, moving 2 seconds at a time</div>
+      <div id="q-wave" style="position:relative;height:120px"></div>
+      <div id="q-win" class="abs" style="top:40px;height:124px;border:4px solid #FBBF24;border-radius:10px"></div>
+      <div id="q-scores" style="position:relative;height:110px;margin-top:20px"></div>
+    </div>
+  </div>
+
+  <!-- 7 VERDICT -->
+  <div class="scene" id="s-verdict">
+    <div class="phone" style="left:220px;top:150px"><div class="screen">
+      <div class="scr" style="text-align:center;padding-top:96px">
+        <div style="width:120px;height:120px;border-radius:50%;background:#1E293B;margin:0 auto" class="center"><b style="font-size:46px">?</b></div>
+        <div style="font-size:30px;font-weight:700;margin:16px 0 4px">Unknown caller</div>
+        <div class="muted" style="font-size:20px">+60 11-2233 4455</div>
+        <div class="muted" style="font-size:20px;margin-top:6px">Protected call <span id="w-time" class="mono">00:00</span></div>
+        <div id="w-stat" style="margin-top:22px;font-size:22px;font-weight:700;color:#9E9E9E">Checking the voice...</div>
+        <div class="btnrow" style="bottom:46px"><div class="round" style="background:#1E293B;width:70px;height:70px"><svg width="30" height="30"><use href="#icMobile"/></svg></div><div class="round" style="background:#EF4444"><svg width="44" height="44"><use href="#icEnd"/></svg></div><div class="round" style="background:#1E293B;width:70px;height:70px"><svg width="30" height="30"><use href="#icBell"/></svg></div></div>
+      </div>
+      <div id="w-alert" class="abs" style="left:14px;right:14px;top:408px;padding:18px;border-radius:14px;background:#EF4444;z-index:2">
+        <div style="display:flex;gap:10px;align-items:center;font-size:22px;font-weight:700"><svg width="28" height="28"><use href="#icWarn"/></svg>Warning</div>
+        <div style="font-size:17px;line-height:1.35;margin:8px 0 14px">This voice may be computer-generated. Don't share codes or passwords, and don't send money. Hang up and call the organisation's official number.</div>
+        <div style="display:flex;gap:10px">
+          <div id="w-b1" class="center" style="flex:1;height:48px;border-radius:24px;background:#fff;color:#EF4444;font-weight:700;font-size:17px">Hang up</div>
+          <div id="w-b2" class="center" style="flex:1;height:48px;border-radius:24px;border:2px solid #fff;font-weight:700;font-size:17px">Block number</div>
+        </div>
+      </div>
+    </div><div class="notch"></div></div>
+    <div id="w-chart" class="bigcard" style="left:760px;top:150px;width:1010px;height:500px">
+      <h3 style="margin-bottom:4px">Voice check during the call</h3>
+      <svg id="w-svg" width="940" height="400" style="margin-top:6px">
+        <line x1="60" y1="20" x2="60" y2="350" stroke="#334155" stroke-width="2"/><line x1="60" y1="350" x2="920" y2="350" stroke="#334155" stroke-width="2"/>
+        <text x="50" y="30" fill="#94A3B8" font-size="18" text-anchor="end">AI</text><text x="50" y="350" fill="#94A3B8" font-size="18" text-anchor="end">real</text>
+        <line id="w-thr" x1="60" x2="920" y1="230" y2="230" stroke="#F59E0B" stroke-width="3" stroke-dasharray="10 8"/>
+        <text x="915" y="222" fill="#F59E0B" font-size="18" text-anchor="end">threshold</text>
+        <rect id="w-need" x="60" y="20" height="330" fill="rgba(148,163,184,.08)"/>
+        <line id="w-20" y1="20" y2="350" stroke="#94A3B8" stroke-width="2" stroke-dasharray="4 6"/>
+        <text id="w-20t" y="385" fill="#94A3B8" font-size="18" text-anchor="middle">20 s of clear speech</text>
+        <polyline id="w-line" fill="none" stroke="#EF4444" stroke-width="4"/>
+        <g id="w-pts"></g>
+      </svg>
+    </div>
+    <div class="abs" style="left:760px;top:690px;width:1010px;display:flex;gap:18px" id="w-legend">
+      <div class="card" style="flex:1;padding:18px;font-size:21px"><span class="pill" style="color:#10B981;border-color:#10B981">Human likely</span><div class="muted" style="margin-top:10px">a real person</div></div>
+      <div class="card" style="flex:1;padding:18px;font-size:21px"><span class="pill" style="color:#EF4444;border-color:#EF4444">AI likely</span><div class="muted" style="margin-top:10px">may be computer-generated, stays for the call</div></div>
+      <div class="card" style="flex:1;padding:18px;font-size:21px"><span class="pill" style="color:#9E9E9E;border-color:#9E9E9E">Uncertain</span><div class="muted" style="margin-top:10px">not enough clear speech yet; not a warning</div></div>
+    </div>
+  </div>
+
+  <!-- 8 AFTER -->
+  <div class="scene" id="s-after">
+    <div class="phone" style="left:220px;top:150px"><div class="screen">
+      <div class="scr" id="a-list"><div class="bar">Call History</div>
+        <div class="rowline"><svg width="30" height="30" style="color:#EF4444;flex:none"><use href="#icWarn"/></svg><div style="flex:1">+60 11-2233 4455<div class="muted" style="font-size:14px">Protected call, 14 Dec 10:10 MYT</div></div><span class="pill" style="color:#EF4444;border-color:#EF4444;font-size:13px">AI likely</span></div>
+        <div class="rowline"><svg width="30" height="30" style="color:#10B981;flex:none"><use href="#icCheck"/></svg><div style="flex:1">Mum<div class="muted" style="font-size:14px">Protected call, 13 Dec</div></div><span class="pill" style="color:#10B981;border-color:#10B981;font-size:13px">Human likely</span></div>
+        <div class="rowline"><svg width="30" height="30" style="color:#F59E0B;flex:none"><use href="#icPhone"/></svg><div style="flex:1">+44 7700 900123<div class="muted" style="font-size:14px">SIM call, 12 Dec</div></div><span class="pill" style="color:#EF4444;border-color:#EF4444;font-size:13px">HIGH</span></div>
+        <div class="rowline"><svg width="30" height="30" style="color:#94A3B8;flex:none"><use href="#icBlock"/></svg><div style="flex:1">+60 3-1234 5678<div class="muted" style="font-size:14px">Blocked: flagged by investigator</div></div></div>
+        <div id="a-tap" class="abs" style="left:26px;right:26px;top:100px;height:74px;border-radius:12px;background:rgba(129,140,248,.25)"></div>
+      </div>
+      <div class="scr" id="a-rep"><div class="bar">Call report</div>
+        <div style="font-size:22px;font-weight:700;margin-bottom:12px">What to do next</div>
+        <div id="a-steps" style="font-size:16px;line-height:1.35"></div>
+        <div id="a-997" class="center" style="margin-top:14px;height:56px;border-radius:28px;background:#EF4444;gap:10px;font-weight:700;font-size:20px"><svg width="26" height="26"><use href="#icPhone"/></svg>Call 997</div>
+        <div class="center" style="margin-top:10px;height:46px;border-radius:23px;border:2px solid #818CF8;color:#818CF8;font-size:17px;font-weight:600">Download PDF report</div>
+      </div>
+    </div><div class="notch"></div></div>
+    <div class="abs" style="left:820px;top:230px;width:940px">
+      <div class="bullet" id="a-l0"><div class="num">1</div><div>Every call is saved<span class="tag">verdict, risk over time, pre-call risk</span></div></div>
+      <div class="bullet" id="a-l1"><div class="num">2</div><div>A report with plain advice<span class="tag">never share TAC, OTP or passwords</span></div></div>
+      <div class="bullet" id="a-l2"><div class="num">3</div><div>Already sent money? Call NSRC 997<span class="tag">National Scam Response Centre, 24 hours. The app opens your dialler; you press Call.</span></div></div>
+    </div>
+  </div>
+
+  <!-- 9 INVESTIGATOR -->
+  <div class="scene" id="s-investigator">
+    <div class="browser" id="i-br" style="left:110px;top:130px;width:1320px;height:790px">
+      <div class="top"><div class="dot" style="background:#ef4444"></div><div class="dot" style="background:#f59e0b"></div><div class="dot" style="background:#10b981"></div><div class="url">Vishing Shield - Investigator dashboard</div></div>
+      <div class="side">
+        <div style="display:flex;align-items:center;gap:10px;font-weight:700;font-size:20px;margin-bottom:22px"><svg width="34" height="34" viewBox="0 0 100 100"><use href="#shieldSym"/></svg>Vishing Shield</div>
+        <div class="it">Dashboard</div><div class="it">Permissions</div><div class="it" id="i-m1">Calls</div><div class="it">Forensics</div><div class="it" id="i-m2">Cases</div><div class="it">Custody log</div><div class="it">Blocklist</div><div class="it">Audit trail</div><div class="it">Reports</div><div class="it">Model status</div>
+      </div>
+      <div class="main" id="i-login">
+        <div class="card" style="width:520px;margin:60px auto;padding:36px">
+          <div class="center" style="gap:10px;font-size:26px;font-weight:700;margin-bottom:24px"><svg width="30" height="30"><use href="#icLock"/></svg>Investigator sign-in</div>
+          <div class="muted" style="font-size:17px">Password</div><div class="card mono" style="padding:12px;font-size:22px;margin:6px 0 18px" id="i-pw"></div>
+          <div class="muted" style="font-size:17px">Code sent to the investigator's email</div><div class="card mono" style="padding:12px;font-size:22px;margin-top:6px;letter-spacing:8px" id="i-code"></div>
+        </div>
+      </div>
+      <div class="main" id="i-calls">
+        <h3 style="margin-bottom:18px">Shared calls</h3>
+        <table><tr><th>Time (MYT)</th><th>User</th><th>Channel</th><th>Number</th><th>Verdict</th><th>Peak risk</th></tr>
+          <tr id="i-row" style="background:rgba(239,68,68,.12)"><td>14 Dec 10:10</td><td>testuser01</td><td>voip</td><td>+60 11-2233 4455</td><td><span class="pill" style="color:#EF4444;border-color:#EF4444;font-size:15px">AI likely</span></td><td>100%</td></tr>
+          <tr><td>13 Dec 18:42</td><td>testuser01</td><td>voip</td><td>+60 12-555 0101</td><td><span class="pill" style="color:#10B981;border-color:#10B981;font-size:15px">Human likely</span></td><td>3%</td></tr>
+          <tr><td>12 Dec 09:05</td><td>testuser02</td><td>sim</td><td>+44 7700 900123</td><td><span class="pill" style="color:#EF4444;border-color:#EF4444;font-size:15px">HIGH</span></td><td>-</td></tr>
+        </table>
+        <div class="muted" style="font-size:17px;margin-top:20px">Only users who turned on sharing appear here. The dashboard reads data through the backend, never Firestore directly.</div>
+      </div>
+      <div class="main" id="i-case">
+        <h3>Case VS-2026-0001 <span class="pill" style="color:#10B981;border-color:#10B981;font-size:15px;vertical-align:middle">open</span></h3>
+        <div class="card" style="padding:16px 20px;margin:18px 0;font-size:19px;display:flex;align-items:center;gap:16px">
+          <div style="flex:1"><b>Evidence VS-2026-0001-E01</b> <span class="muted">voip call log</span><div class="mono muted" style="font-size:16px;margin-top:4px">SHA-256 06f405d31e9c9d07fac4fe9953524b741faba13a...</div></div>
+          <span id="i-match" class="pill" style="color:#10B981;border-color:#10B981;font-size:16px">&#10003; match</span>
+        </div>
+        <div style="font-size:20px;font-weight:600;margin-bottom:14px">Chain of custody (hash chain)</div>
+        <div id="i-chain" style="display:flex;align-items:center;gap:0">
+          <div class="hash" id="i-h0"><b>1 Case opened</b><div class="mono muted" style="font-size:14px;margin-top:6px">prev 0000...<br>hash 9c41e7...</div></div>
+          <div class="i-arr" style="width:40px;height:4px;background:#3949AB"></div>
+          <div class="hash" id="i-h1"><b>2 Evidence added</b><div class="mono muted" style="font-size:14px;margin-top:6px">prev 9c41e7...<br>hash 51ab08...</div></div>
+          <div class="i-arr" style="width:40px;height:4px;background:#3949AB"></div>
+          <div class="hash" id="i-h2"><b>3 Report made</b><div class="mono muted" style="font-size:14px;margin-top:6px">prev 51ab08...<br>hash e2f7c3...</div></div>
+        </div>
+        <div class="muted" style="font-size:17px;margin-top:18px">Each entry includes the hash of the one before it, so a changed entry breaks the chain.</div>
+      </div>
+    </div>
+    <img id="i-pdf" class="abs" src="assets/report_page.png" style="left:1420px;top:200px;width:430px;border-radius:6px;box-shadow:0 30px 80px rgba(0,0,0,.7)">
+    <div id="i-pdft" class="abs center" style="left:1420px;width:430px;top:830px;font-size:22px">PDF forensic report</div>
+    <div id="i-share" class="bigcard" style="left:1440px;top:330px;width:400px;padding:26px">
+      <div class="muted" style="font-size:18px;margin-bottom:8px">On the user's phone: Settings</div>
+      <div style="display:flex;align-items:center;gap:16px;font-size:22px"><div style="flex:1">Share call logs with the investigator</div>
+        <div style="width:72px;height:40px;border-radius:20px;position:relative" id="i-tg"><div id="i-knob" class="abs" style="top:4px;width:32px;height:32px;border-radius:50%;background:#fff"></div></div></div>
+    </div>
+  </div>
+
+  <!-- 10 BLOCKLIST -->
+  <div class="scene" id="s-blocklist">
+    <div id="b-form" class="bigcard" style="left:110px;top:200px;width:560px;padding:30px">
+      <div class="muted" style="font-size:18px">Investigator dashboard</div>
+      <h3 style="margin:4px 0 20px">Block a number</h3>
+      <div class="muted" style="font-size:17px">Number</div><div class="card" style="padding:12px;font-size:22px;margin:6px 0 14px">+60 11-2233 4455</div>
+      <div class="muted" style="font-size:17px">Reason</div><div class="card" style="padding:12px;font-size:22px;margin:6px 0 14px">AI voice scam</div>
+      <div class="muted" style="font-size:17px">Case</div><div class="card" style="padding:12px;font-size:22px;margin:6px 0 20px">VS-2026-0001</div>
+      <div id="b-btn" class="center" style="height:56px;border-radius:12px;background:#EF4444;font-weight:700;font-size:22px">Block</div>
+      <div class="muted" style="font-size:16px;margin-top:14px">Written to the audit trail and the case's chain of custody</div>
+    </div>
+    <svg class="abs" style="left:0;top:0" width="1920" height="1080"><g id="b-lines"></g><g id="b-dots"></g></svg>
+    <div id="b-sync" class="abs" style="left:760px;top:250px;width:420px;text-align:center">
+      <div style="font-size:26px;font-weight:600">Phones sync the blocklist</div>
+      <div class="muted" style="font-size:20px">on app open, daily, and "Sync now"<br>number and case ID only</div>
+    </div>
+    <div class="phone" style="left:1340px;top:150px"><div class="screen" style="background:linear-gradient(#2a1010,#121212)">
+      <div class="scr" style="text-align:center;padding-top:150px">
+        <div class="muted" style="font-size:20px">Incoming call</div>
+        <div style="font-size:32px;font-weight:700;margin:12px 0">+60 11-2233 4455</div>
+        <svg id="b-x" width="130" height="130" style="color:#EF4444;margin-top:40px"><use href="#icBlock"/></svg>
+        <div id="b-msg" style="margin-top:26px">
+          <div style="font-size:26px;font-weight:700;color:#EF4444">Call rejected</div>
+          <div class="muted" style="font-size:19px;margin-top:8px;line-height:1.4">Blocked: flagged by investigator<br>(VS-2026-0001). It never rang.</div>
+        </div>
+      </div>
+    </div><div class="notch"></div></div>
+  </div>
+
+  <!-- 11 RESULTS -->
+  <div class="scene" id="s-results">
+    <h2 id="x-h" class="abs" style="left:0;right:0;top:150px;text-align:center;font-size:54px">Test calls through Agora (model v4)</h2>
+    <div id="x-c0" class="bigcard center" style="left:150px;top:290px;width:500px;height:380px;flex-direction:column;text-align:center">
+      <div id="x-n0" style="font-size:120px;font-weight:800;color:#10B981">0</div><div style="font-size:30px">AI calls detected</div><div class="muted" style="font-size:22px;margin-top:6px">out of 61</div></div>
+    <div id="x-c1" class="bigcard center" style="left:710px;top:290px;width:500px;height:380px;flex-direction:column;text-align:center">
+      <div id="x-n1" style="font-size:120px;font-weight:800;color:#10B981">0</div><div style="font-size:30px">false alarms</div><div class="muted" style="font-size:22px;margin-top:6px">on 37 real calls</div></div>
+    <div id="x-c2" class="bigcard center" style="left:1270px;top:290px;width:500px;height:380px;flex-direction:column;text-align:center">
+      <div id="x-n2" style="font-size:120px;font-weight:800;color:#818CF8">0 s</div><div style="font-size:30px">median time to alert</div><div class="muted" style="font-size:22px;margin-top:6px">seconds of audio</div></div>
+    <div id="x-note" class="abs muted" style="left:150px;width:1620px;top:720px;font-size:22px;text-align:center;line-height:1.5">Real and AI clips were played into Agora calls as a simulated caller. They did not pass through a phone microphone,<br>and live calls with real people are not in these numbers yet.</div>
+  </div>
+
+  <!-- 12 OUTRO -->
+  <div class="scene" id="s-outro">
+    <div id="o-c0" class="bigcard center" style="left:150px;top:200px;width:500px;height:360px;flex-direction:column;text-align:center">
+      <svg width="90" height="90" style="color:#F59E0B"><use href="#icBell"/></svg><h3 style="margin:16px 0 8px">Before you answer</h3><div class="muted" style="font-size:24px">number risk while it rings</div></div>
+    <div id="o-c1" class="bigcard center" style="left:710px;top:200px;width:500px;height:360px;flex-direction:column;text-align:center">
+      <svg width="200" height="90" viewBox="0 0 200 90" id="o-wave"></svg><h3 style="margin:16px 0 8px">During the call</h3><div class="muted" style="font-size:24px">AI-voice check on protected calls</div></div>
+    <div id="o-c2" class="bigcard center" style="left:1270px;top:200px;width:500px;height:360px;flex-direction:column;text-align:center">
+      <svg width="90" height="90" style="color:#10B981"><use href="#icFolder"/></svg><h3 style="margin:16px 0 8px">Afterwards</h3><div class="muted" style="font-size:24px">evidence for investigators</div></div>
+    <div id="o-end" class="abs center" style="left:0;right:0;top:640px;gap:30px">
+      <svg width="150" height="150" viewBox="0 0 100 100"><use href="#shieldSym"/></svg>
+      <div style="font-size:96px;font-weight:800;letter-spacing:-2px">Vishing Shield</div>
+    </div>
+  </div>
+
+  <div id="caption"></div>
+  <div id="fade"></div>
+</div>
+
+<script>
+// ---------- timeline (render.py replaces it with the real narration timings)
+const SCENES_FALLBACK = null;
+let TL = null;
+function defaultTimeline(scenes) {
+  let t = 0; const out = [];
+  for (const sc of scenes) {
+    const sents = sc.text.split(/(?<=[.!?])\s+/);
+    let lt = 0.6; const ss = [];
+    for (const s of sents) { const d = s.length * 0.066; ss.push({ text: s, t0: lt, t1: lt + d }); lt += d + 0.3; }
+    const dur = lt + 1.0;
+    out.push({ id: sc.id, label: sc.label, start: t, dur, sents: ss }); t += dur;
+  }
+  return out;
+}
+function setTimeline(tl) { TL = tl; return TL.reduce((a, s) => a + s.dur, 0); }
+
+// ---------- helpers
+const $ = s => document.querySelector(s);
+const clamp = x => Math.min(Math.max(x, 0), 1);
+const E = x => 1 - Math.pow(1 - clamp(x), 3);
+const P = (lt, a, d) => clamp((lt - a) / d);
+function fu(el, p, dist = 40) { if (typeof el === 'string') el = $(el); el.style.opacity = clamp(p); el.style.translate = `0 ${(1 - E(p)) * dist}px`; }
+function op(el, p) { if (typeof el === 'string') el = $(el); el.style.opacity = clamp(p); }
+function lerp(a, b, p) { return a + (b - a) * clamp(p); }
+// pseudo random, same every frame
+function rnd(i) { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
+
+// ---------- one-time DOM building
+(function build() {
+  const w = $('#t-wave');
+  for (let i = 0; i < 48; i++) { const b = document.createElement('div'); b.style.cssText = 'width:9px;border-radius:5px;background:#6366F1'; w.appendChild(b); }
+  const bx = $('#u-boxes');
+  for (let i = 0; i < 6; i++) { const b = document.createElement('div'); b.className = 'box'; bx.appendChild(b); }
+  const rows = [['Foreign number (not a Malaysian +60 number)', 10], ['Not in your contacts', 15], ['You reported this number as a scam', 45]];
+  $('#r-rows').innerHTML = rows.map((r, i) => `<div id="r-row${i}" style="display:flex;justify-content:space-between;font-size:28px;padding:16px 0;border-bottom:1px solid #1E293B"><span>${r[0]}</span><b style="color:#F59E0B">+${r[1]}</b></div>`).join('');
+  // waveform: 24 s of audio, quiet from 12 to 16 s
+  const qw = $('#q-wave'); const N = 240;
+  for (let i = 0; i < N; i++) {
+    const s = i / N * 24; const quiet = s >= 12 && s < 16;
+    const h = quiet ? 3 + rnd(i) * 4 : 18 + 90 * Math.abs(Math.sin(i * 0.37) * 0.6 + rnd(i) * 0.5);
+    const b = document.createElement('div');
+    b.style.cssText = `position:absolute;left:${i / N * 100}%;width:4px;top:${60 - h / 2}px;height:${h}px;border-radius:2px;background:#818CF8`;
+    qw.appendChild(b);
+  }
+  const sc = $('#q-scores');
+  for (let k = 0; k < 11; k++) {
+    const d = document.createElement('div'); d.id = 'q-s' + k;
+    d.style.cssText = `position:absolute;left:calc(${(k * 2 + 2) / 24 * 100}% - 34px);width:68px;bottom:0;border-radius:8px 8px 0 0;font-size:16px;text-align:center`;
+    sc.appendChild(d);
+  }
+  const ch = $('#q-chunks');
+  for (let k = 0; k < 4; k++) { const d = document.createElement('div'); d.className = 'abs center'; d.id = 'q-c' + k; d.style.cssText += 'top:8px;width:70px;height:40px;border-radius:8px;background:#6366F1;font-size:17px;font-weight:700'; d.textContent = '2 s'; ch.appendChild(d); }
+  const steps = ["Don't share TAC, OTP or passwords. Banks never ask for them on a call.", "Don't transfer money because a caller told you to.", 'Call your bank on the number on your card or its official website.', 'If you already shared details or sent money, call NSRC 997 right away (24 hours).', 'Tell family members, especially older relatives.'];
+  $('#a-steps').innerHTML = steps.map((s, i) => `<div id="a-st${i}" style="display:flex;gap:8px;margin-bottom:9px"><span style="color:#10B981">&#10003;</span><span>${s}</span></div>`).join('');
+  // verdict chart points: one per 2 s from 4 s to 30 s
+  const g = $('#w-pts');
+  for (let k = 0; k < 14; k++) { const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); c.setAttribute('r', 7); c.setAttribute('fill', '#EF4444'); c.id = 'w-p' + k; g.appendChild(c); }
+  const vd = $('#v-dots'), bd = $('#b-dots');
+  for (let k = 0; k < 8; k++) { const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); c.setAttribute('r', 9); c.setAttribute('fill', '#818CF8'); vd.appendChild(c); }
+  // blocklist lines from form to 3 small phones, then to big phone
+  const bl = $('#b-lines'); const targets = [[970, 470], [970, 600], [970, 730]];
+  for (const [x, y] of targets) {
+    bl.insertAdjacentHTML('beforeend', `<path d="M670 560 C 800 560, 820 ${y}, ${x - 40} ${y}" fill="none" stroke="#3949AB" stroke-width="4" stroke-dasharray="10 8"/>`);
+    bl.insertAdjacentHTML('beforeend', `<g transform="translate(${x - 40},${y - 34})" class="b-ph"><rect width="44" height="68" rx="8" fill="#111625" stroke="#818CF8" stroke-width="3"/><circle cx="22" cy="58" r="3" fill="#818CF8"/></g>`);
+  }
+  bl.insertAdjacentHTML('beforeend', `<path id="b-to" d="M1010 600 C 1150 600, 1200 560, 1330 560" fill="none" stroke="#EF4444" stroke-width="4" stroke-dasharray="10 8"/>`);
+  for (let k = 0; k < 9; k++) { const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); c.setAttribute('r', 8); c.setAttribute('fill', '#F59E0B'); bd.appendChild(c); }
+  const ow = $('#o-wave');
+  for (let i = 0; i < 16; i++) ow.insertAdjacentHTML('beforeend', `<rect class="ob" x="${i * 12.5 + 2}" width="7" rx="3" fill="#818CF8"/>`);
+})();
+
+// ---------- scenes
+const R = {};
+R.title = (lt, S) => {
+  const p = E(P(lt, 0.1, 1.2));
+  $('#t-shield').style.scale = lerp(0.5, 1, p); op('#t-shield', p);
+  $('#t-shield').style.filter = `drop-shadow(0 0 ${30 + 20 * Math.sin(lt * 2)}px rgba(99,102,241,.7))`;
+  fu('#t-h', P(lt, 0.7, 0.8)); fu('#t-sub', P(lt, 1.3, 0.8));
+  const bars = $('#t-wave').children; const pw = P(lt, 1.8, 0.8);
+  for (let i = 0; i < bars.length; i++) {
+    const h = 14 + 110 * Math.abs(Math.sin(lt * 3 + i * 0.45) * Math.sin(i * 0.2 + lt)) * pw;
+    bars[i].style.height = h + 'px';
+    bars[i].style.background = i > bars.length / 2 ? `rgb(${99 + (i - 24) * 6},${102 - (i - 24) * 2},${241 - (i - 24) * 7})` : '#6366F1';
+  }
+};
+R.parts = (lt, S) => {
+  fu('#p-h', P(lt, 0.2, 0.6));
+  fu('#p-c0', P(lt, S.t0[1] - 0.2, 0.6), 60); fu('#p-c1', P(lt, S.t0[2] - 0.2, 0.6), 60); fu('#p-c2', P(lt, S.t0[3] - 0.2, 0.6), 60);
+  fu('#p-base', P(lt, S.t0[3] + 0.8, 0.6));
+};
+R.setup = (lt, S) => {
+  const sw1 = S.t0[0] + (S.t1[0] - S.t0[0]) * 0.55, sw2 = S.t0[1];
+  op('#u-a', 1 - P(lt, sw1, 0.4)); op('#u-b', P(lt, sw1, 0.4) * (1 - P(lt, sw2, 0.4))); op('#u-c', P(lt, sw2, 0.4));
+  const digits = '482917'; const boxes = $('#u-boxes').children;
+  for (let i = 0; i < 6; i++) boxes[i].textContent = lt > 0.8 + i * 0.35 ? digits[i] : '';
+  const smsN = Math.floor(clamp((lt - sw1 - 0.6) / 1.8) * 6);
+  $('#u-sms').textContent = '305146'.slice(0, smsN) + '-'.repeat(6 - smsN);
+  fu('#u-ver', P(lt, sw1 + 2.6, 0.4), 20);
+  fu('#u-l0', P(lt, 0.4, 0.6)); fu('#u-l1', P(lt, sw1, 0.6)); fu('#u-l2', P(lt, sw2, 0.6));
+};
+R.precall = (lt, S) => {
+  fu('#r-phone', P(lt, 0.2, 0.7), 60);
+  $('#r-ring').style.rotate = (Math.sin(lt * 30) * 12 * (Math.sin(lt * 3) > 0 ? 1 : 0)) + 'deg';
+  fu('#r-panel', P(lt, S.t0[1] - 0.2, 0.7), 60);
+  const span = S.t1[2] - S.t0[2]; const pts = [10, 15, 45]; let score = 0;
+  for (let i = 0; i < 3; i++) {
+    const a = S.t0[2] + span * [0.05, 0.35, 0.62][i];
+    const p = P(lt, a, 0.5); fu('#r-row' + i, p, 20); score += pts[i] * E(p);
+  }
+  score = Math.round(score);
+  $('#r-score').textContent = score; $('#r-fill').style.width = score + '%';
+  const lvl = score >= 60 ? ['HIGH', '#EF4444'] : score >= 30 ? ['MEDIUM', '#F59E0B'] : ['LOW', '#10B981'];
+  const L = $('#r-level'); L.textContent = lvl[0]; L.style.color = lvl[1]; L.style.borderColor = lvl[1];
+  L.style.scale = score >= 60 ? 1 + 0.08 * Math.max(0, Math.sin((lt - S.t0[3]) * 6)) * P(lt, S.t0[3], 0.2) : 1;
+  const n = $('#r-note'); const pn = E(P(lt, S.t0[3], 0.6)); n.style.opacity = pn; n.style.translate = `0 ${(pn - 1) * 120}px`;
+};
+function along(path, frac) { const L = path.getTotalLength(); return path.getPointAtLength(((frac % 1) + 1) % 1 * L); }
+R.voip = (lt, S) => {
+  const a = S.t0[2];
+  op('#v-a1', 1 - P(lt, a + 0.8, 0.3)); op('#v-a2', P(lt, a + 0.8, 0.3));
+  $('#v-a2s').textContent = lt > a + 2.6 ? 'Connected 00:0' + Math.max(0, Math.floor(lt - a - 2.6)) : 'Calling...';
+  op('#v-b0', 1 - P(lt, a + 1.2, 0.3)); op('#v-b1', P(lt, a + 1.2, 0.3) * (1 - P(lt, a + 2.6, 0.3))); op('#v-b2', P(lt, a + 2.6, 0.3));
+  fu('#v-la', P(lt, 0.3, 0.6)); fu('#v-lb', P(lt, 0.5, 0.6));
+  fu('#v-sim', P(lt, S.t0[1], 0.6) * (1 - P(lt, a - 0.3, 0.5)), 30);
+  fu('#v-cloud', P(lt, a, 0.6), 30); fu('#v-fs', P(lt, a + 0.6, 0.6), 30);
+  $('#v-st').textContent = lt > a + 2.6 ? 'accepted' : 'ringing';
+  $('#v-st').style.color = lt > a + 2.6 ? '#10B981' : '#F59E0B';
+  const path = $('#v-path'); op(path, P(lt, a, 0.6));
+  const dots = $('#v-dots').children; const flow = P(lt, a + 2.6, 0.3);
+  for (let k = 0; k < dots.length; k++) { const pt = along(path, (lt - a) * 0.22 + k / dots.length); dots[k].setAttribute('cx', pt.x); dots[k].setAttribute('cy', pt.y); dots[k].setAttribute('opacity', flow); }
+};
+R.pipeline = (lt, S) => {
+  fu('#q-phone', P(lt, 0.2, 0.6), 40); fu('#q-ws', P(lt, 0.8, 0.6), 40); fu('#q-be', P(lt, 1.4, 0.6), 40);
+  const on = P(lt, 1.6, 0.4);
+  for (let k = 0; k < 4; k++) { const f = ((lt * 0.5 + k / 4) % 1); const el = $('#q-c' + k); el.style.left = (f * 500) + 'px'; el.style.opacity = on * Math.min(1, f * 6, (1 - f) * 6); }
+  op('#q-back', 0.5 + 0.5 * Math.sin(lt * 3));
+  // windows: one new window every 0.55 s from the 2nd sentence
+  const ws = S.t0[1] - 0.3; const k = Math.floor(clamp((lt - ws) / 7) * 11 - 1e-9);
+  const W = 1700; const win = $('#q-win');
+  win.style.left = (Math.max(k, 0) * 2 / 24 * W) + 'px'; win.style.width = (4 / 24 * W) + 'px'; op(win, P(lt, ws, 0.3));
+  const skipK = 6; // window 12-16 s is quiet
+  for (let j = 0; j < 11; j++) {
+    const el = $('#q-s' + j); const vis = lt >= ws && j <= k;
+    const skipped = j === skipK;
+    el.style.opacity = vis ? 1 : 0;
+    const h = skipped ? 34 : 40 + 50 * (0.75 + 0.25 * rnd(j + 9));
+    el.style.height = h + 'px'; el.style.background = skipped ? '#334155' : '#EF4444';
+    el.style.lineHeight = h + 'px'; el.textContent = skipped ? 'skip' : '';
+    el.style.outline = skipped && lt > S.t0[2] ? `3px solid rgba(251,191,36,${0.5 + 0.5 * Math.sin(lt * 6)})` : 'none';
+  }
+  const gl = lt > S.t0[2] ? 0 : (k >= 0 ? 1 : -1);
+  $('#q-g0').style.borderColor = lt > S.t0[2] ? '#FBBF24' : '#1E293B';
+  $('#q-g1').style.borderColor = gl === 1 ? '#818CF8' : '#1E293B';
+};
+R.verdict = (lt, S) => {
+  const end = S.t1[0]; const callT = clamp(lt / end) * 22 + Math.max(0, lt - end) * 1.0;
+  const sec = Math.floor(callT); $('#w-time').textContent = '00:' + String(sec).padStart(2, '0');
+  const st = $('#w-stat'); const alert = lt > S.t0[1] + 0.3;
+  if (alert) { st.textContent = 'AI likely'; st.style.color = '#EF4444'; }
+  else if (callT < 4) { st.textContent = 'Checking the voice...'; st.style.color = '#9E9E9E'; }
+  else if (callT < 20) { st.textContent = 'Uncertain - still listening...'; st.style.color = '#9E9E9E'; }
+  else { st.textContent = 'Uncertain'; st.style.color = '#9E9E9E'; }
+  const al = $('#w-alert'); const pa = E(P(lt, S.t0[1] + 0.3, 0.6)); al.style.opacity = pa; al.style.translate = `0 ${(1 - pa) * 160}px`;
+  const pulse = P(lt, S.t0[1] + S.dur1 * 0.6, 0.2);
+  $('#w-b1').style.scale = 1 + 0.06 * pulse * Math.max(0, Math.sin(lt * 7)); $('#w-b2').style.scale = 1 + 0.06 * pulse * Math.max(0, Math.sin(lt * 7 + 1.5));
+  fu('#w-chart', P(lt, 0.2, 0.6), 40);
+  // chart: x = 60 + t/30*860; y from risk (0..1): 350 - r*330
+  const X = s => 60 + s / 30 * 860; const tShow = Math.min(callT, 30);
+  $('#w-20').setAttribute('x1', X(20)); $('#w-20').setAttribute('x2', X(20)); $('#w-20t').setAttribute('x', X(20));
+  $('#w-need').setAttribute('width', X(20) - 60);
+  const pts = [];
+  for (let j = 0; j < 14; j++) {
+    const s = 4 + j * 2; const r = 0.78 + 0.18 * rnd(j + 3);
+    const c = $('#w-p' + j); const x = X(s), y = 350 - r * 330;
+    c.setAttribute('cx', x); c.setAttribute('cy', y); c.setAttribute('opacity', s <= tShow ? 1 : 0);
+    c.setAttribute('fill', s < 20 ? '#94A3B8' : '#EF4444');
+    if (s <= tShow) pts.push(`${x},${y}`);
+  }
+  $('#w-line').setAttribute('points', pts.join(' ')); $('#w-line').setAttribute('stroke', tShow >= 20 ? '#EF4444' : '#94A3B8');
+  fu('#w-legend', P(lt, S.t1[0] - 2.5, 0.6), 30);
+};
+R.after = (lt, S) => {
+  const sw = S.t0[1] + 0.4;
+  op('#a-list', 1 - P(lt, sw, 0.4)); op('#a-rep', P(lt, sw, 0.4));
+  op('#a-tap', P(lt, sw - 1.0, 0.2) * (1 - P(lt, sw - 0.2, 0.2)));
+  for (let i = 0; i < 5; i++) fu('#a-st' + i, P(lt, sw + 0.3 + i * 0.35, 0.4), 15);
+  $('#a-997').style.scale = 1 + 0.07 * P(lt, S.t0[2], 0.2) * Math.max(0, Math.sin(lt * 6));
+  $('#a-997').style.boxShadow = lt > S.t0[2] ? `0 0 ${20 + 15 * Math.sin(lt * 6)}px rgba(239,68,68,.8)` : 'none';
+  fu('#a-l0', P(lt, 0.3, 0.6)); fu('#a-l1', P(lt, S.t0[1], 0.6)); fu('#a-l2', P(lt, S.t0[2], 0.6));
+};
+R.investigator = (lt, S) => {
+  const s0 = S.t0[0], e0 = S.t1[0], s1 = S.t0[1];
+  // sharing switch first, then sign-in, then calls, then case
+  const shareOut = P(lt, s0 + 2.6, 0.4);
+  fu('#i-share', P(lt, 0.2, 0.5) * (1 - shareOut), 30);
+  const on = P(lt, 1.4, 0.3); $('#i-tg').style.background = on > 0.5 ? '#10B981' : '#334155'; $('#i-knob').style.left = (4 + 32 * on) + 'px';
+  fu('#i-br', P(lt, 0.3, 0.6), 40);
+  const loginEnd = e0 - 1.6;
+  op('#i-login', 1 - P(lt, loginEnd, 0.4)); op('#i-calls', P(lt, loginEnd, 0.4) * (1 - P(lt, s1 + 0.4, 0.4))); op('#i-case', P(lt, s1 + 0.4, 0.4));
+  const pwN = Math.floor(clamp((lt - (s0 + 2.2)) / 1.2) * 10); $('#i-pw').textContent = '•'.repeat(pwN) || ' ';
+  const cN = Math.floor(clamp((lt - (s0 + 3.6)) / 1.4) * 6); $('#i-code').textContent = '739204'.slice(0, cN) || ' ';
+  $('#i-m1').className = 'it' + (lt > loginEnd && lt < s1 + 0.4 ? ' on' : ''); $('#i-m2').className = 'it' + (lt >= s1 + 0.4 ? ' on' : '');
+  $('#i-row').style.background = `rgba(239,68,68,${0.1 + 0.12 * Math.max(0, Math.sin(lt * 4))})`;
+  const span = S.t1[1] - s1;
+  fu('#i-match', P(lt, s1 + span * 0.45, 0.4), 10);
+  fu('#i-h0', P(lt, s1 + span * 0.62, 0.4), 20); fu('#i-h1', P(lt, s1 + span * 0.72, 0.4), 20); fu('#i-h2', P(lt, s1 + span * 0.82, 0.4), 20);
+  const pp = P(lt, s1 + span * 0.3, 0.6);
+  fu('#i-pdf', pp, 80); $('#i-pdf').style.rotate = lerp(8, 3, pp) + 'deg'; fu('#i-pdft', pp, 30);
+};
+R.blocklist = (lt, S) => {
+  fu('#b-form', P(lt, 0.2, 0.6), 40);
+  const press = P(lt, 1.6, 0.15) * (1 - P(lt, 1.9, 0.15)); $('#b-btn').style.scale = 1 - 0.06 * press;
+  $('#b-btn').textContent = lt > 1.9 ? 'Blocked ✓' : 'Block'; $('#b-btn').style.background = lt > 1.9 ? '#475569' : '#EF4444';
+  fu('#b-sync', P(lt, 2.0, 0.6), 20);
+  const lines = $('#b-lines').children; const pl = P(lt, 2.0, 0.6);
+  for (let i = 0; i < lines.length - 1; i++) lines[i].style.opacity = pl;
+  const toB = P(lt, S.t0[1] - 0.2, 0.5); $('#b-to').style.opacity = toB;
+  const dots = $('#b-dots').children; const paths = [...lines].filter(n => n.tagName === 'path');
+  for (let k = 0; k < dots.length; k++) {
+    const pi = k % 3; const isLast = k >= 6; const path = isLast ? $('#b-to') : paths[pi];
+    const pt = along(path, (lt * 0.45 + k * 0.33) % 1);
+    dots[k].setAttribute('cx', pt.x); dots[k].setAttribute('cy', pt.y);
+    dots[k].setAttribute('opacity', isLast ? toB : pl);
+  }
+  const rj = P(lt, S.t0[1] + 0.6, 0.5);
+  $('#b-x').style.scale = lerp(0.3, 1, E(rj)); op('#b-x', rj); fu('#b-msg', P(lt, S.t0[1] + 1.0, 0.5), 20);
+};
+R.results = (lt, S) => {
+  fu('#x-h', P(lt, 0.2, 0.6));
+  const c = [P(lt, 0.6, 0.6), P(lt, S.t0[0] + (S.t1[0] - S.t0[0]) * 0.55, 0.6), P(lt, S.t0[1], 0.6)];
+  for (let i = 0; i < 3; i++) fu('#x-c' + i, c[i], 60);
+  $('#x-n0').textContent = Math.round(61 * E(P(lt, 0.8, 1.6)));
+  $('#x-n1').textContent = '0';
+  $('#x-n2').textContent = Math.round(20 * E(P(lt, S.t0[1] + 0.2, 1.2))) + ' s';
+  fu('#x-note', P(lt, S.t0[1] + 0.5, 0.6), 20);
+};
+R.outro = (lt, S) => {
+  for (let i = 0; i < 3; i++) fu('#o-c' + i, P(lt, S.t0[i] - 0.1, 0.6), 60);
+  const bars = document.querySelectorAll('.ob');
+  bars.forEach((b, i) => { const h = 12 + 70 * Math.abs(Math.sin(lt * 3 + i * 0.6)); b.setAttribute('y', 45 - h / 2); b.setAttribute('height', h); });
+  const pe = P(lt, S.t0[3], 0.8); fu('#o-end', pe, 40);
+  for (let i = 0; i < 3; i++) $('#o-c' + i).style.scale = lerp(1, 0.9, pe);
+};
+
+// ---------- frame
+function render(t) {
+  if (!TL) return;
+  let sc = TL[TL.length - 1];
+  for (const s of TL) if (t >= s.start && t < s.start + s.dur) { sc = s; break; }
+  const lt = t - sc.start;
+  for (const s of TL) $('#s-' + s.id).style.display = s === sc ? 'block' : 'none';
+  const S = { t0: sc.sents.map(x => x.t0), t1: sc.sents.map(x => x.t1), dur: sc.dur };
+  S.dur1 = sc.sents.length > 1 ? S.t1[1] - S.t0[1] : 0;
+  R[sc.id](lt, S);
+  // scene fade
+  const isFirst = sc === TL[0], isLast = sc === TL[TL.length - 1];
+  const fin = isFirst ? P(lt, 0, 0.8) : P(lt, 0, 0.35);
+  const fout = isLast ? P(lt, sc.dur - 1.4, 1.4) : P(lt, sc.dur - 0.35, 0.35);
+  $('#fade').style.opacity = 1 - fin * (1 - fout);
+  // header chip
+  $('#chip').textContent = sc.label; op('#chip', sc.id === 'title' || sc.id === 'outro' ? 0 : 1);
+  op('#brand', sc.id === 'title' || sc.id === 'outro' ? 0 : 1);
+  // caption: current sentence (stays during the short pause after it)
+  let cap = ''; let cp = 0;
+  for (const s of sc.sents) if (lt >= s.t0 - 0.05) { cap = s.text; cp = P(lt, s.t0 - 0.05, 0.2); }
+  if (lt > sc.dur - 0.5) cp *= 1 - P(lt, sc.dur - 0.5, 0.3);
+  const C = $('#caption'); C.textContent = cap; C.style.opacity = cap ? cp : 0;
+}
+window.render = render; window.setTimeline = setTimeline;
+
+// live preview when opened directly in a browser
+window.PREVIEW_SCENES && setTimeline(defaultTimeline(window.PREVIEW_SCENES));
+if (!window.RENDER_MODE) {
+  fetch('scenes.json').then(r => r.json()).then(sc => {
+    const total = setTimeline(defaultTimeline(sc)); const t0 = performance.now();
+    const loop = () => { const t = ((performance.now() - t0) / 1000) % total; render(t); requestAnimationFrame(loop); };
+    loop();
+  }).catch(() => {});
+}
+</script>
+</body>
+</html>
