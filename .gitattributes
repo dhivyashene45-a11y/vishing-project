@@ -1,0 +1,12 @@
+# Never change line endings in these files (PDFs can look like text to git)
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.mp4 binary
+*.zip binary
+*.jar binary
+*.ttf binary
+*.otf binary
