@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vishing Shield - videos</title>
+<meta name="description" content="Vishing Shield: protection from scam calls and AI-generated voices. Two short videos on how it works.">
+<!-- Front page of the GitHub Pages site. The videos are the MP4 files in docs/video. -->
+<style>
+  :root { --bg: #0b0e1a; --card: #111625; --line: #1E293B; --text: #fff; --muted: #94A3B8; --accent: #818CF8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--text); line-height: 1.5;
+    background: radial-gradient(900px 500px at 15% 0%, #1a2150 0%, transparent 60%),
+                radial-gradient(800px 500px at 95% 100%, #2a1550 0%, transparent 60%), var(--bg); min-height: 100vh; }
+  main { max-width: 1040px; margin: 0 auto; padding: 48px 24px 64px; }
+  header { display: flex; align-items: center; gap: 18px; margin-bottom: 10px; }
+  header svg { flex: none; }
+  h1 { font-size: clamp(32px, 5vw, 48px); margin: 0; letter-spacing: -1px; }
+  .lead { color: var(--muted); font-size: 19px; margin: 0 0 36px; max-width: 760px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 24px; margin-bottom: 28px; }
+  h2 { font-size: 24px; margin: 0 0 4px; }
+  .meta { color: var(--muted); font-size: 15px; margin: 0 0 16px; }
+  video { width: 100%; border-radius: 12px; background: #000; display: block; }
+  ul { color: var(--muted); margin: 14px 0 0; padding-left: 20px; }
+  li { margin: 4px 0; }
+  .parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-top: 8px; }
+  .part { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .part b { display: block; }
+  .part span { color: var(--muted); font-size: 15px; }
+  a { color: var(--accent); }
+  footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <svg width="56" height="60" viewBox="0 0 100 100" aria-hidden="true">
+      <defs><linearGradient id="sg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366F1"/><stop offset="1" stop-color="#1A237E"/></linearGradient></defs>
+      <path d="M50 4 L90 19 V47 C90 72 72 88 50 97 C28 88 10 72 10 47 V19 Z" fill="url(#sg)" stroke="#A5B4FC" stroke-width="3"/>
+      <g stroke="#fff" stroke-width="6" stroke-linecap="round"><line x1="30" y1="44" x2="30" y2="58"/><line x1="40" y1="34" x2="40" y2="68"/><line x1="50" y1="26" x2="50" y2="74"/><line x1="60" y1="36" x2="60" y2="66"/><line x1="70" y1="45" x2="70" y2="57"/></g>
+    </svg>
+    <h1>Vishing Shield</h1>
+  </header>
+  <p class="lead">An Android app that protects people from scam phone calls (vishing), including callers who use
+    computer-generated voices. It checks the number before you answer, checks the voice during calls made in the app,
+    and keeps evidence that an investigator can use afterwards.</p>
+
+  <section>
+    <h2>How it works</h2>
+    <p class="meta">3 minutes. What the user sees, step by step.</p>
+    <video controls preload="metadata" src="docs/video/vishing_shield_explainer.mp4"></video>
+    <ul>
+      <li>Before you answer: the number is scored LOW, MEDIUM or HIGH while the phone rings.</li>
+      <li>During an in-app call: an AI model checks whether the caller's voice may be computer-generated.</li>
+      <li>Afterwards: call history, a report with plain advice, and a dashboard for investigators.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>System workflow</h2>
+    <p class="meta">4 minutes. How the parts work together, from a ringing phone to an investigator's case.</p>
+    <video controls preload="metadata" src="docs/video/workflow/vishing_shield_workflow.mp4"></video>
+    <div class="parts">
+      <div class="part"><b>Mobile app</b><span>Flutter and Kotlin on Android</span></div>
+      <div class="part"><b>Backend</b><span>FastAPI with a wav2vec2 voice model (ONNX)</span></div>
+      <div class="part"><b>Firebase</b><span>Sign-in (Auth) and database (Firestore)</span></div>
+      <div class="part"><b>Agora</b><span>Voice for in-app calls</span></div>
+      <div class="part"><b>Dashboard</b><span>PHP pages for investigators</span></div>
+    </div>
+  </section>
+
+  <footer>Source code: <a href="https://github.com/dhivyashene45-a11y/vishing-project">github.com/dhivyashene45-a11y/vishing-project</a></footer>
+</main>
+</body>
+</html>
