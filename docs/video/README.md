@@ -20,3 +20,14 @@ python render.py --stills auto     # check frames only (two per scene)
 ```
 
 The numbers in the results scene come from `docs/DETECTION_METHOD.md` (VoIP test calls, model v4).
+
+## System workflow video
+
+`workflow/vishing_shield_workflow.mp4`: about 4 minutes on how the parts work together. One architecture
+map (from `docs/figures/architecture.mmd`) stays on screen; each of the 9 steps lights up the parts involved
+and draws numbered data flows: sign-in, SIM call, in-app call, live voice check, call log, sharing,
+dashboard, forensics, blocklist. The flows of each step are listed in `FLOWS` in `workflow/index.html`.
+
+```
+python render.py --dir workflow --out workflow/vishing_shield_workflow.mp4
+```

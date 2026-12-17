@@ -5,6 +5,7 @@ Uses the installed Google Chrome and the offline Windows voice (System.Speech), 
 
     python render.py                 # full video -> vishing_shield_explainer.mp4
     python render.py --stills 5,20   # PNG frames at those seconds, for checking
+    python render.py --dir workflow --out workflow/vishing_shield_workflow.mp4   # the workflow video
 """
 import argparse
 import json
@@ -19,6 +20,7 @@ import imageio_ffmpeg
 from playwright.sync_api import sync_playwright
 
 HERE = Path(__file__).resolve().parent
+SRC = HERE  # folder with scenes.json and index.html (--dir)
 FPS = 30
 LEAD, GAP, TAIL = 0.6, 0.3, 1.1  # seconds: before the first sentence, between sentences, after the last
 
@@ -61,7 +63,7 @@ def wav_seconds(p: Path) -> float:
 
 
 def build_timeline(work: Path, voice: str):
-    scenes = json.loads((HERE / "scenes.json").read_text(encoding="utf-8"))
+    scenes = json.loads((SRC / "scenes.json").read_text(encoding="utf-8"))
     items, plan = [], []
     for si, sc in enumerate(scenes):
         for k, s in enumerate(split_sentences(sc["text"])):
@@ -106,7 +108,7 @@ def open_page(pw):
     browser = pw.chromium.launch(channel="chrome", headless=True)
     page = browser.new_page(viewport={"width": 1920, "height": 1080}, device_scale_factor=1)
     page.add_init_script("window.RENDER_MODE = true;")
-    page.goto((HERE / "index.html").as_uri())
+    page.goto((SRC / "index.html").as_uri())
     page.wait_for_load_state("networkidle")
     page.evaluate("document.fonts.ready")
     return browser, page
@@ -116,9 +118,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--stills", help="comma-separated seconds; saves PNGs instead of the video")
     ap.add_argument("--voice", default="Microsoft Zira Desktop")
-    ap.add_argument("--out", default=str(HERE / "vishing_shield_explainer.mp4"))
+    ap.add_argument("--dir", default=str(HERE), help="folder with scenes.json and index.html")
+    ap.add_argument("--out", default=None, help="default: vishing_shield_explainer.mp4 in this folder")
     ap.add_argument("--work", default=str(Path(tempfile.gettempdir()) / "vs_video_work"))
     args = ap.parse_args()
+    global SRC
+    SRC = Path(args.dir).resolve()
+    args.out = args.out or str(HERE / "vishing_shield_explainer.mp4")
 
     work = Path(args.work); work.mkdir(parents=True, exist_ok=True)
     timeline, total, narration = build_timeline(work, args.voice)

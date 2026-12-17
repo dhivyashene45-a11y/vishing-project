@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vishing Shield - system workflow (video scenes)</title>
+<!-- One architecture map (from docs/figures/architecture.mmd). Each scene lights up the parts
+     and the flows of one step. render(t) draws a frame; ../render.py --dir workflow records it. -->
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: #000; }
+  body { font-family: "Segoe UI", system-ui, sans-serif; color: #fff; }
+  #stage { position: absolute; inset: 0; overflow: hidden;
+    background: radial-gradient(1200px 700px at 20% 10%, #1a2150 0%, transparent 60%),
+                radial-gradient(900px 600px at 90% 100%, #2a1550 0%, transparent 60%), #0b0e1a; }
+  #grid { position: absolute; inset: 0; opacity: .06;
+    background-image: linear-gradient(#818CF8 1px, transparent 1px), linear-gradient(90deg, #818CF8 1px, transparent 1px);
+    background-size: 60px 60px; }
+  #brand { position: absolute; left: 40px; top: 26px; display: flex; align-items: center; gap: 12px; font-size: 24px; font-weight: 600; z-index: 5; }
+  #chip { position: absolute; right: 40px; top: 26px; padding: 8px 24px; border-radius: 30px; border: 2px solid #3949AB;
+    background: rgba(26,35,126,.6); font-size: 24px; font-weight: 600; color: #E0E7FF; z-index: 5; }
+  #caption { position: absolute; left: 50%; bottom: 26px; translate: -50% 0; max-width: 1560px; padding: 12px 32px;
+    border-radius: 14px; background: rgba(0,0,0,.8); font-size: 31px; line-height: 1.33; text-align: center; z-index: 8; }
+  #fade { position: absolute; inset: 0; background: #000; pointer-events: none; z-index: 9; }
+
+  .group { position: absolute; border: 2px dashed; border-radius: 22px; }
+  .group .gt { position: absolute; left: 18px; top: -16px; padding: 0 12px; font-size: 20px; font-weight: 700; background: #0f1328; border-radius: 8px; }
+  .node { position: absolute; border-radius: 14px; background: #10141f; border: 2px solid #1E293B; padding: 12px 18px; z-index: 2; }
+  .node .t { font-size: 22px; font-weight: 700; }
+  .node .s { font-size: 16px; color: #94A3B8; margin-top: 3px; line-height: 1.3; }
+  #edges { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; }
+  .lbl { position: absolute; z-index: 4; padding: 5px 12px; border-radius: 10px; font-size: 17px; font-weight: 600;
+    background: #0b0e1a; border: 2px solid; white-space: nowrap; translate: -50% -50%; }
+  .lbl b { display: inline-block; min-width: 24px; height: 24px; border-radius: 12px; text-align: center; line-height: 24px; margin-right: 8px; color: #0b0e1a; font-size: 15px; }
+
+  #title { position: absolute; left: 0; right: 0; top: 330px; text-align: center; z-index: 6; }
+  #title h1 { font-size: 92px; font-weight: 800; letter-spacing: -2px; }
+  #title div { font-size: 38px; color: #A5B4FC; margin-top: 10px; }
+  #veil { position: absolute; inset: 0; background: rgba(8,10,22,.82); z-index: 5; }
+  #checks { position: absolute; left: 0; right: 0; top: 300px; display: flex; justify-content: center; gap: 40px; z-index: 6; }
+  #checks .c { width: 470px; padding: 34px; border-radius: 24px; background: rgba(17,22,37,.95); border: 2px solid; text-align: center; }
+  #checks .c .n { font-size: 26px; font-weight: 700; margin-bottom: 8px; }
+  #checks .c .d { font-size: 22px; color: #94A3B8; line-height: 1.4; }
+  #endname { position: absolute; left: 0; right: 0; top: 640px; display: flex; justify-content: center; align-items: center; gap: 26px; z-index: 6; font-size: 84px; font-weight: 800; letter-spacing: -2px; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="grid"></div>
+  <svg width="0" height="0" style="position:absolute"><defs>
+    <linearGradient id="sg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366F1"/><stop offset="1" stop-color="#1A237E"/></linearGradient>
+    <symbol id="shieldSym" viewBox="0 0 100 100">
+      <path d="M50 4 L90 19 V47 C90 72 72 88 50 97 C28 88 10 72 10 47 V19 Z" fill="url(#sg)" stroke="#A5B4FC" stroke-width="3"/>
+      <g stroke="#fff" stroke-width="6" stroke-linecap="round"><line x1="30" y1="44" x2="30" y2="58"/><line x1="40" y1="34" x2="40" y2="68"/><line x1="50" y1="26" x2="50" y2="74"/><line x1="60" y1="36" x2="60" y2="66"/><line x1="70" y1="45" x2="70" y2="57"/></g>
+    </symbol>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="context-stroke"/></marker>
+  </defs></svg>
+  <div id="brand"><svg width="40" height="44" viewBox="0 0 100 100"><use href="#shieldSym"/></svg>Vishing Shield</div>
+  <div id="chip">-</div>
+
+  <div id="map"></div>
+  <svg id="edges" width="1920" height="1080"></svg>
+  <div id="labels"></div>
+
+  <div id="veil"></div>
+  <div id="title"><svg width="170" height="170" viewBox="0 0 100 100"><use href="#shieldSym"/></svg><h1>Vishing Shield</h1><div>System workflow: from a ringing phone to an investigator's case</div></div>
+  <div id="checks">
+    <div class="c" id="ck0" style="border-color:#F59E0B"><div class="n" style="color:#F59E0B">1. The number</div><div class="d">before it rings<br>call screening, pre-call check, blocklist</div></div>
+    <div class="c" id="ck1" style="border-color:#EF4444"><div class="n" style="color:#EF4444">2. The voice</div><div class="d">during the call<br>Agora audio, WebSocket, wav2vec2 model</div></div>
+    <div class="c" id="ck2" style="border-color:#10B981"><div class="n" style="color:#10B981">3. The evidence</div><div class="d">afterwards<br>call logs, cases, hashes, custody, report</div></div>
+  </div>
+  <div id="endname"><svg width="120" height="120" viewBox="0 0 100 100"><use href="#shieldSym"/></svg>Vishing Shield</div>
+
+  <div id="caption"></div>
+  <div id="fade"></div>
+</div>
+
+<script>
+// ---------- the map (positions in px). g = group colour key
+const COL = { app: '#818CF8', ext: '#94A3B8', be: '#F59E0B', fb: '#FB923C', inv: '#10B981' };
+const GROUPS = [
+  { id: 'gB', x: 360, y: 120, w: 540, h: 780, t: 'Phone B: the protected user (Flutter + Kotlin)', c: 'app' },
+  { id: 'gBE', x: 975, y: 120, w: 490, h: 780, t: 'FastAPI backend (Python)', c: 'be' },
+  { id: 'gFB', x: 1535, y: 120, w: 350, h: 350, t: 'Firebase (Google cloud)', c: 'fb' },
+];
+const NODES = {
+  caller: { x: 50, y: 160, w: 250, h: 100, t: 'Phone A', s: 'the caller (same app)', c: 'app', grp: 'ext' },
+  net: { x: 50, y: 360, w: 250, h: 90, t: 'Mobile network', s: 'normal SIM call', c: 'ext', grp: 'ext' },
+  agora: { x: 50, y: 560, w: 250, h: 100, t: 'Agora RTC', s: 'voice of in-app calls', c: 'ext', grp: 'ext' },
+  ui: { x: 395, y: 160, w: 470, h: 100, t: 'App screens', s: 'ringing, in-call alert, history, report', c: 'app', grp: 'gB' },
+  voip: { x: 395, y: 320, w: 470, h: 100, t: 'In-app call + voice detector', s: 'Agora audio frames, 2 s chunks', c: 'app', grp: 'gB' },
+  bl: { x: 395, y: 480, w: 470, h: 100, t: 'Local blocklist + settings', s: 'shared_preferences on the phone', c: 'app', grp: 'gB' },
+  css: { x: 395, y: 640, w: 470, h: 100, t: 'Call screening (Kotlin)', s: 'pre-call risk for SIM calls', c: 'app', grp: 'gB' },
+  ws: { x: 1010, y: 160, w: 420, h: 110, t: 'WebSocket /ws/detect', s: 'wav2vec2 v4, ONNX Runtime, 4 s windows', c: 'be', grp: 'gBE' },
+  rest: { x: 1010, y: 320, w: 420, h: 110, t: 'REST API /api/v1', s: 'voip, numbers, sharing, otp, investigator', c: 'be', grp: 'gBE' },
+  fx: { x: 1010, y: 480, w: 420, h: 110, t: 'Forensics', s: 'cases, SHA-256, custody, audit, PDF', c: 'be', grp: 'gBE' },
+  live: { x: 1010, y: 640, w: 420, h: 100, t: 'Live updates', s: 'Firestore listeners, change events', c: 'be', grp: 'gBE' },
+  auth: { x: 1560, y: 160, w: 300, h: 90, t: 'Firebase Auth', s: 'accounts, ID tokens', c: 'fb', grp: 'gFB' },
+  fs: { x: 1560, y: 290, w: 300, h: 150, t: 'Cloud Firestore', s: 'voip_calls, call_logs, users, cases, evidence, custody, audit_log', c: 'fb', grp: 'gFB' },
+  smtp: { x: 1535, y: 510, w: 350, h: 76, t: 'Email (SMTP)', s: 'sign-in codes', c: 'ext', grp: 'ext' },
+  php: { x: 1535, y: 630, w: 350, h: 100, t: 'PHP dashboard', s: 'no direct Firestore access', c: 'inv', grp: 'ext' },
+  inv: { x: 1535, y: 790, w: 350, h: 90, t: 'Investigator', s: 'web browser', c: 'inv', grp: 'ext' },
+};
+
+// Flows per scene: [from, to, label, sentence, fraction of sentence, label dx, label dy, bend]
+const FLOWS = {
+  signin: [
+    ['ui', 'auth', 'sign in (email code / phone)', 1, 0.05, 0, -44, -1],
+    ['auth', 'ui', 'ID token', 1, 0.6, 0, 14, 1],
+    ['ui', 'rest', 'ID token on every request', 2, 0.05, 0, 0, 0],
+    ['rest', 'auth', 'verify the token', 2, 0.55, 0, 0, 0],
+    ['rest', 'smtp', 'sign-in codes', 3, 0.2, 0, 0, 0],
+  ],
+  sim: [
+    ['net', 'css', 'incoming number', 1, 0.1, -40, 0, 0],
+    ['bl', 'css', 'blocklist, allowed numbers', 2, 0.1, 0, 0, 0],
+    ['css', 'ui', 'LOW / MEDIUM / HIGH while it rings', 2, 0.6, 0, 0, 0],
+    ['ui', 'fs', 'answered call log', 3, 0.1, 0, -30, 0],
+    ['css', 'fs', 'blocked / rejected call log', 3, 0.45, 0, 0, 0],
+  ],
+  voipsetup: [
+    ['caller', 'rest', 'look up the number', 1, 0.05, -60, -60, -1],
+    ['caller', 'fs', 'voip_calls: ringing', 1, 0.5, 0, -80, -1],
+    ['fs', 'voip', 'incoming call', 2, 0.05, 0, 40, 1],
+    ['voip', 'rest', 'pre-call check + Agora token', 2, 0.45, 0, 0, 0],
+    ['caller', 'agora', 'voice (Opus)', 3, 0.1, 0, 0, 0],
+    ['agora', 'voip', 'voice', 3, 0.45, 0, 0, 0],
+  ],
+  detect: [
+    ['agora', 'voip', "caller's audio, 16 kHz PCM", 1, 0.05, 0, -24, 0],
+    ['voip', 'ws', 'newest 2 s + network stats', 1, 0.55, 0, 0, 0],
+    ['ws', 'voip', 'risk updates, verdict', 3, 0.05, 0, 0, 1],
+    ['voip', 'ui', 'red alert if "AI likely"', 3, 0.6, 0, 0, 0],
+  ],
+  finish: [
+    ['voip', 'rest', 'call finished', 1, 0.1, 0, 0, 0],
+    ['rest', 'fs', 'call log + risk timeline (Admin SDK)', 2, 0.1, 0, 0, 0],
+    ['fs', 'ui', 'call history (read)', 3, 0.1, 0, -40, -1],
+  ],
+  share: [
+    ['ui', 'rest', 'sharing on (consent)', 1, 0.1, 0, 0, 0],
+    ['rest', 'fs', 'access grant + consent record', 1, 0.55, 0, 0, 0],
+    ['fs', 'live', 'consent changes', 2, 0.1, 0, 0, 0],
+  ],
+  dashboard: [
+    ['inv', 'php', 'password + emailed code', 1, 0.05, 0, 0, 0],
+    ['php', 'rest', 'REST (curl), session token', 1, 0.45, 0, 0, 0],
+    ['rest', 'smtp', 'login code', 1, 0.7, 0, 0, 0],
+    ['rest', 'fs', 'shared users’ calls only', 2, 0.55, 0, 0, 0],
+    ['live', 'php', 'what changed', 3, 0.2, 0, 0, 0],
+  ],
+  forensic: [
+    ['inv', 'php', 'open case, add evidence', 1, 0.05, 0, 0, 0],
+    ['php', 'rest', 'case API', 1, 0.45, 0, 0, 0],
+    ['rest', 'fx', 'case actions', 2, 0.05, 0, 0, 0],
+    ['fx', 'fs', 'evidence SHA-256, custody, audit', 2, 0.4, 0, 0, 0],
+    ['fx', 'php', 'PDF report', 3, 0.2, 0, 0, 0],
+  ],
+  block: [
+    ['inv', 'php', 'block number', 1, 0.05, 0, 0, 0],
+    ['php', 'rest', 'blocklist add', 1, 0.45, 0, 0, 0],
+    ['fx', 'fs', 'scam_numbers, audit, custody', 1, 0.75, 0, 0, 0],
+    ['rest', 'bl', 'blocklist sync: on open + daily', 2, 0.1, 0, 0, 0],
+    ['bl', 'css', 'SIM call rejected', 3, 0.15, 0, 0, 0],
+    ['bl', 'voip', 'in-app call declined', 3, 0.5, 0, 0, 0],
+  ],
+};
+// Extra parts lit in a scene even without a flow
+const LIT = { detect: ['ws'], finish: ['ws'], dashboard: ['live'], forensic: ['fx'] };
+
+// ---------- build
+const $ = s => document.querySelector(s);
+const clamp = x => Math.min(Math.max(x, 0), 1);
+const E = x => 1 - Math.pow(1 - clamp(x), 3);
+const P = (lt, a, d) => clamp((lt - a) / d);
+const NS = 'http://www.w3.org/2000/svg';
+
+for (const g of GROUPS) {
+  $('#map').insertAdjacentHTML('beforeend', `<div class="group" id="${g.id}" style="left:${g.x}px;top:${g.y}px;width:${g.w}px;height:${g.h}px;border-color:${COL[g.c]}66"><div class="gt" style="color:${COL[g.c]}">${g.t}</div></div>`);
+}
+for (const [id, n] of Object.entries(NODES)) {
+  $('#map').insertAdjacentHTML('beforeend', `<div class="node" id="n-${id}" style="left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${n.h}px"><div class="t">${n.t}</div><div class="s">${n.s}</div></div>`);
+}
+
+function anchor(n, side) {
+  const cx = n.x + n.w / 2, cy = n.y + n.h / 2;
+  return side === 'r' ? [n.x + n.w, cy] : side === 'l' ? [n.x, cy] : side === 't' ? [cx, n.y] : [cx, n.y + n.h];
+}
+function pathFor(a, b, bend) {
+  const A = NODES[a], B = NODES[b];
+  const ac = A.x + A.w / 2, bc = B.x + B.w / 2;
+  let p, q;
+  if (Math.abs(ac - bc) < 60) {                       // same column: vertical
+    const down = B.y > A.y;
+    p = anchor(A, down ? 'b' : 't'); q = anchor(B, down ? 't' : 'b');
+    const off = 60 * (bend || 0);
+    p[0] += off; q[0] += off;
+    return `M${p[0]} ${p[1]} L${q[0]} ${q[1]}`;
+  }
+  const right = bc > ac;
+  p = anchor(A, right ? 'r' : 'l'); q = anchor(B, right ? 'l' : 'r');
+  const dy = 14 * (bend || 0); p[1] += dy; q[1] += dy;
+  const k = Math.max(80, Math.abs(q[0] - p[0]) * 0.45);
+  const lift = (bend || 0) * 0;
+  return `M${p[0]} ${p[1]} C${p[0] + (right ? k : -k)} ${p[1] + lift}, ${q[0] - (right ? k : -k)} ${q[1] + lift}, ${q[0]} ${q[1]}`;
+}
+
+const EDGE = {}, PLACED = {};
+function overlap(a, b) {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  return w > 0 && h > 0 ? (w * h) / 100 : 0;
+}
+for (const [sc, flows] of Object.entries(FLOWS)) {
+  flows.forEach((f, i) => {
+    const [a, b, label, , , dx, dy, bend] = f;
+    const color = COL[NODES[a].c];
+    const path = document.createElementNS(NS, 'path');
+    path.setAttribute('d', pathFor(a, b, bend));
+    path.setAttribute('fill', 'none'); path.setAttribute('stroke', color); path.setAttribute('stroke-width', 4);
+    path.setAttribute('marker-end', 'url(#arr)'); path.style.display = 'none';
+    $('#edges').appendChild(path);
+    const dots = [];
+    for (let k = 0; k < 3; k++) { const c = document.createElementNS(NS, 'circle'); c.setAttribute('r', 7); c.setAttribute('fill', '#fff'); c.style.display = 'none'; $('#edges').appendChild(c); dots.push(c); }
+    const L = path.getTotalLength();
+    const lab = document.createElement('div'); lab.className = 'lbl';
+    lab.style.borderColor = color; lab.innerHTML = `<b style="background:${color}">${i + 1}</b>${label}`;
+    $('#labels').appendChild(lab);
+    const lw = lab.offsetWidth + 8, lh = lab.offsetHeight + 6;
+    const placed = (PLACED[sc] = PLACED[sc] || []);
+    let best = null;
+    for (const fr of [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.18, 0.82]) {
+      for (const off of [0, -24, 24, -44, 44, -66, 66, -88, 88]) {
+        const pt = path.getPointAtLength(L * fr);
+        const box = { x: pt.x - lw / 2, y: pt.y + off - lh / 2, w: lw, h: lh };
+        let cost = Math.abs(off) * 2 + Math.abs(fr - 0.5) * 300;
+        for (const n of Object.values(NODES)) cost += 40 * overlap(box, { x: n.x - 4, y: n.y - 4, w: n.w + 8, h: n.h + 8 });
+        for (const b of placed) cost += 80 * overlap(box, b);
+        if (box.y + box.h > 905) cost += 5000;
+        if (!best || cost < best.cost) best = { cost, box, pt, off };
+      }
+    }
+    placed.push(best.box);
+    lab.style.left = best.pt.x + 'px'; lab.style.top = (best.pt.y + best.off) + 'px'; lab.style.display = 'none';
+    (EDGE[sc] = EDGE[sc] || []).push({ f, path, dots, lab, L });
+  });
+}
+
+// ---------- timeline
+let TL = null;
+function defaultTimeline(scenes) {
+  let t = 0; const out = [];
+  for (const sc of scenes) {
+    const sents = sc.text.split(/(?<=[.!?])\s+/);
+    let lt = 0.6; const ss = [];
+    for (const s of sents) { const d = s.length * 0.066; ss.push({ text: s, t0: lt, t1: lt + d }); lt += d + 0.3; }
+    out.push({ id: sc.id, label: sc.label, start: t, dur: lt + 1.0, sents: ss }); t += lt + 1.0;
+  }
+  return out;
+}
+function setTimeline(tl) { TL = tl; return TL.reduce((a, s) => a + s.dur, 0); }
+
+function setNode(id, on, glow) {
+  const el = $('#n-' + id); const c = COL[NODES[id].c];
+  el.style.opacity = 1;
+  el.style.color = on ? '#fff' : '#3a4256';
+  el.querySelector('.s').style.color = on ? '#94A3B8' : '#2c3344';
+  el.style.borderColor = on ? c : '#1a2133';
+  el.style.boxShadow = on && glow ? `0 0 ${18 + 10 * glow}px ${c}99` : 'none';
+}
+
+function render(t) {
+  if (!TL) return;
+  let sc = TL[TL.length - 1];
+  for (const s of TL) if (t >= s.start && t < s.start + s.dur) { sc = s; break; }
+  const lt = t - sc.start; const id = sc.id;
+  const at = (si, f) => { const s = sc.sents[Math.min(si, sc.sents.length - 1)]; return s.t0 + (s.t1 - s.t0) * f; };
+
+  // flows of this scene
+  const lit = new Set(LIT[id] || []); const hot = {};
+  for (const [sid, list] of Object.entries(EDGE)) for (const e of list) {
+    const show = sid === id;
+    const [a, b, , si, f] = e.f;
+    const t0 = show ? at(si, f) : 1e9; const p = P(lt, t0, 0.5);
+    const vis = show && lt >= t0;
+    e.path.style.display = vis ? '' : 'none'; e.lab.style.display = vis ? '' : 'none';
+    if (vis) {
+      e.path.setAttribute('stroke-dasharray', `${e.L * E(p)} ${e.L}`);
+      e.lab.style.opacity = P(lt, t0 + 0.25, 0.35); e.lab.style.translate = `-50% ${-50 + 30 * (1 - E(P(lt, t0 + 0.25, 0.35)))}%`;
+      lit.add(a); lit.add(b);
+      const recent = 1 - P(lt, t0 + 2.2, 0.6);
+      hot[a] = Math.max(hot[a] || 0, recent); hot[b] = Math.max(hot[b] || 0, recent);
+    }
+    e.dots.forEach((d, k) => {
+      if (!vis || p < 1) { d.style.display = 'none'; return; }
+      const pt = e.path.getPointAtLength(((lt * 0.45 + k / 3) % 1) * e.L);
+      d.style.display = ''; d.setAttribute('cx', pt.x); d.setAttribute('cy', pt.y);
+    });
+  }
+
+  // which parts are visible / lit
+  const all = Object.keys(NODES);
+  if (id === 'map') {
+    const order = [['caller', 'ui', 'voip', 'bl', 'css', 'net'], ['agora'], ['ws', 'rest', 'fx', 'live'], ['auth', 'fs'], ['php', 'inv', 'smtp']];
+    const grpAt = { gB: 1, gBE: 3, gFB: 4 };
+    order.forEach((ids, k) => { const p = P(lt, at(k + 1, 0), 0.6); ids.forEach(n => { const el = $('#n-' + n); el.style.opacity = E(p); el.style.translate = `0 ${(1 - E(p)) * 30}px`; setNodeColour(n, p > 0); }); });
+    GROUPS.forEach(g => { $('#' + g.id).style.opacity = P(lt, at(grpAt[g.id], 0) - 0.2, 0.6); });
+  } else {
+    for (const n of all) { $('#n-' + n).style.translate = '0 0'; }
+    GROUPS.forEach(g => { $('#' + g.id).style.opacity = 1; });
+    const every = id === 'intro' || id === 'outro';
+    for (const n of all) setNode(n, every || lit.has(n), every ? 0 : (hot[n] || 0) * (0.5 + 0.5 * Math.sin(lt * 5)));
+  }
+
+  // title and outro overlays
+  const intro = id === 'intro', outro = id === 'outro';
+  const veil = intro ? 1 - P(lt, sc.dur - 1.4, 1.0) * 0.0 : outro ? P(lt, at(0, 0), 0.8) : 0;
+  $('#veil').style.opacity = intro ? 0.94 : veil * 0.94;
+  $('#title').style.opacity = intro ? E(P(lt, 0.3, 0.8)) : 0;
+  $('#title').style.translate = `0 ${intro ? (1 - E(P(lt, 0.3, 0.8))) * 30 : 0}px`;
+  for (let k = 0; k < 3; k++) { const p = outro ? P(lt, at(k + 1, 0), 0.5) : 0; $('#ck' + k).style.opacity = p; $('#ck' + k).style.translate = `0 ${(1 - E(p)) * 40}px`; }
+  const pe = outro ? P(lt, at(4, 0), 0.7) : 0; $('#endname').style.opacity = pe;
+
+  const fin = sc === TL[0] ? P(lt, 0, 0.8) : P(lt, 0, 0.3);
+  const fout = sc === TL[TL.length - 1] ? P(lt, sc.dur - 1.4, 1.4) : P(lt, sc.dur - 0.3, 0.3);
+  $('#fade').style.opacity = 1 - fin * (1 - fout);
+  $('#chip').textContent = sc.label; $('#chip').style.opacity = intro || outro ? 0 : 1;
+  $('#brand').style.opacity = intro || outro ? 0 : 1;
+
+  let cap = '', cp = 0;
+  for (const s of sc.sents) if (lt >= s.t0 - 0.05) { cap = s.text; cp = P(lt, s.t0 - 0.05, 0.2); }
+  if (lt > sc.dur - 0.5) cp *= 1 - P(lt, sc.dur - 0.5, 0.3);
+  $('#caption').textContent = cap; $('#caption').style.opacity = cap ? cp : 0;
+}
+function setNodeColour(id, on) { const el = $('#n-' + id); el.style.borderColor = on ? COL[NODES[id].c] : '#1E293B'; el.style.boxShadow = 'none'; el.style.color = '#fff'; el.querySelector('.s').style.color = '#94A3B8'; }
+window.render = render; window.setTimeline = setTimeline;
+
+if (!window.RENDER_MODE) {
+  fetch('scenes.json').then(r => r.json()).then(sc => {
+    const total = setTimeline(defaultTimeline(sc)); const t0 = performance.now();
+    const loop = () => { render(((performance.now() - t0) / 1000) % total); requestAnimationFrame(loop); };
+    loop();
+  }).catch(() => {});
+}
+</script>
+</body>
+</html>
